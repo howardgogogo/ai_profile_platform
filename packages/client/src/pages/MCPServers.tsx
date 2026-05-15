@@ -46,7 +46,7 @@ export default function MCPServers() {
     if (showLoader) setLoading(true)
     setError('')
     try {
-      const token = localStorage.getItem('openclaw_access_token')
+      const token = localStorage.getItem('hermes_access_token')
       const res = await fetch('/api/mcp/servers', {
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -105,7 +105,7 @@ export default function MCPServers() {
     setError('')
 
     try {
-      const token = localStorage.getItem('openclaw_access_token')
+      const token = localStorage.getItem('hermes_access_token')
       const url = editingServer
         ? `/api/mcp/servers/${encodeURIComponent(editingServer.id)}`
         : '/api/mcp/servers'
@@ -142,7 +142,7 @@ export default function MCPServers() {
     setError('')
 
     try {
-      const token = localStorage.getItem('openclaw_access_token')
+      const token = localStorage.getItem('hermes_access_token')
       const res = await fetch(`/api/mcp/servers/${encodeURIComponent(deleteTarget)}`, {
         method: 'DELETE',
         headers: {
@@ -167,7 +167,7 @@ export default function MCPServers() {
     setLoadingBindings(true)
 
     try {
-      const token = localStorage.getItem('openclaw_access_token')
+      const token = localStorage.getItem('hermes_access_token')
 
       // Fetch bindings
       const bindingsRes = await fetch(`/api/mcp/employees/${server.id}/bindings`, {
@@ -196,7 +196,7 @@ export default function MCPServers() {
   const toggleEmployeeBinding = async (employeeId: string) => {
     if (!selectedServer) return
 
-    const token = localStorage.getItem('openclaw_access_token')
+    const token = localStorage.getItem('hermes_access_token')
     const existingBinding = bindings.find(b => b.employee_id === employeeId)
 
     try {
