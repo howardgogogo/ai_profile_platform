@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Plus, Edit, Loader2, Play, Pause, Trash2, Bot } from 'lucide-react'
 import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee } from '../lib/api'
 import type { EmployeeContainerInfo } from '../lib/api'
+import ConfirmModal from '../components/ConfirmModal'
 
 interface AIEmployee {
   id: string
@@ -260,32 +261,16 @@ export default function EmployeeList() {
         </div>
       )}
 
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="rounded-2xl bg-bg-secondary border border-border-medium p-6 shadow-2xl max-w-sm w-full mx-4">
-            <h3 className="text-base font-semibold text-text-primary mb-2">提示</h3>
-            <p className="text-sm text-text-tertiary mb-4">
-              删除后，该员工的所有配置、对话记录和定时任务将被永久删除，且无法恢复，确定要删除吗？
-            </p>
-            <div className="flex gap-3">
-              <button
-                onClick={() => setDeleteTarget(null)}
-                className="flex-1 rounded-xl bg-bg-tertiary px-4 py-2.5 text-sm font-medium text-text-secondary hover:text-text-primary transition-all"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => handleDeleteEmployee(deleteTarget)}
-                disabled={deleting}
-                className="flex-1 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {deleting && <Loader2 size={14} className="animate-spin" />}
-                删除
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={!!deleteTarget}
+        title="提示"
+        message="删除后，该员工的所有配置、对话记录和定时任务将被永久删除，且无法恢复，确定要删除吗？"
+        confirmLabel="删除"
+        variant="warning"
+        loading={deleting}
+        onConfirm={() => handleDeleteEmployee(deleteTarget!)}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }
