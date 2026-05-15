@@ -1,6 +1,12 @@
 # CLAUDE.md — Hermes Web UI Development Guide
 
-## Project Overview
+## Git Repository
+
+- **Remote:** `git@gitee.com:turtle2026/hermes-web-ui.git`
+- **Default branch:** `master`
+- **Behavior:** Every meaningful change should be committed and pushed to this repository.
+
+---
 
 Hermes Web UI is a web dashboard for [Hermes Agent](https://github.com/EKKOLearnAI/hermes-web-ui), a multi-platform AI chat system. It provides session management, scheduled jobs, usage analytics, model configuration, channel management (Telegram, Discord, Slack, WhatsApp, etc.), an integrated terminal, and a streaming chat interface.
 

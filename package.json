@@ -50,7 +50,7 @@
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
     "dev:client": "vite --host",
     "dev:server": "nodemon --signal SIGTERM --watch packages/server/src -e ts,tsx --exec TS_NODE_PROJECT=packages/server/tsconfig.json node -r ts-node/register packages/server/src/index.ts",
-    "build": "vue-tsc -b && vite build && tsc --noEmit -p packages/server/tsconfig.json && node scripts/build-server.mjs",
+    "build": "vite build && tsc --noEmit -p packages/server/tsconfig.json && node scripts/build-server.mjs",
     "prepare": "[ -d dist ] || npm run build",
     "preview": "NODE_ENV=production vite preview",
     "test": "vitest run",
@@ -64,7 +64,6 @@
   ],
   "dependencies": {
     "@tailwindcss/vite": "^4.3.0",
-    "@vicons/ionicons5": "^0.13.0",
     "@vitejs/plugin-react": "^6.0.1",
     "eventsource": "^4.1.0",
     "js-tiktoken": "^1.0.21",
@@ -89,9 +88,6 @@
     "@types/node": "^24.12.2",
     "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1",
-    "@vitejs/plugin-vue": "^6.0.5",
-    "@vue/test-utils": "^2.4.6",
-    "@vue/tsconfig": "^0.9.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
@@ -107,9 +103,7 @@
     "markdown-it": "^14.1.1",
     "mermaid": "^11.14.0",
     "monaco-editor": "^0.55.1",
-    "naive-ui": "^2.44.1",
     "nodemon": "^3.1.14",
-    "pinia": "^3.0.4",
     "pino": "^10.3.1",
     "pino-pretty": "^13.1.3",
     "qrcode": "^1.5.4",
@@ -119,10 +113,6 @@
     "typescript": "~6.0.2",
     "vite": "^8.0.4",
     "vitest": "^3.2.4",
-    "vue": "^3.5.32",
-    "vue-i18n": "^11.3.2",
-    "vue-router": "^4.6.4",
-    "vue-tsc": "^3.2.6",
     "ws": "^8.20.0"
   }
 }
