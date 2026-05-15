@@ -185,7 +185,7 @@ export async function listHermesSessions(ctx: any) {
 
 export async function search(ctx: any) {
   if (useLocalSessionStore()) {
-    const q = typeof ctx.query.q === 'string' ? ctx.query.q : ''
+    const q = typeof ctx.query.query === 'string' ? ctx.query.query : ''
     const limit = ctx.query.limit ? parseInt(ctx.query.limit as string, 10) : undefined
     const profile = getActiveProfileName()
     const results = localSearchSessions(profile, q, limit && limit > 0 ? limit : 20)
@@ -193,7 +193,7 @@ export async function search(ctx: any) {
     return
   }
 
-  const q = typeof ctx.query.q === 'string' ? ctx.query.q : ''
+  const q = typeof ctx.query.query === 'string' ? ctx.query.query : ''
   const source = typeof ctx.query.source === 'string' && ctx.query.source.trim()
     ? ctx.query.source.trim()
     : undefined

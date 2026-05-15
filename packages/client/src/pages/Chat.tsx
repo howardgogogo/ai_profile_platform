@@ -219,6 +219,7 @@ export default function Chat() {
   const employeeDropdownRef = useRef<HTMLDivElement>(null)
   const historyListRef = useRef<HTMLDivElement>(null)
   const [, setSearching] = useState(false)
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -435,9 +436,10 @@ export default function Chat() {
     }
   }
 
-  const handleSearch = async () => {
+  const handleSearch = async (query?: string) => {
+    const q = query !== undefined ? query : searchQuery
     const searchRequestId = ++historyRequestIdRef.current
-    if (!searchQuery.trim()) {
+    if (!q.trim()) {
       fetchHistory(employeeFilter || undefined)
       return
     }
@@ -445,7 +447,7 @@ export default function Chat() {
     setSearching(true)
     try {
       const params = new URLSearchParams({
-        query: searchQuery,
+        query: q,
         limit: '20',
       })
       if (employeeFilter) params.append('employee_id', employeeFilter)
@@ -464,10 +466,11 @@ export default function Chat() {
 
   const handleEmployeeFilterChange = (employeeId: string) => {
     setEmployeeFilter(employeeId)
-    // Clear current session and conversations when changing filter
+    // Clear current session, conversations, and sessions when changing filter
     setSearchParams({})
     setMessages([])
     setConversations([])
+    setSessions([])
     activeSessionKeyRef.current = ''
     setActiveSessionKey('')
     fetchHistory(employeeId || undefined)
@@ -880,8 +883,18 @@ export default function Chat() {
             <input
               type="text"
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleSearch()}
+              onChange={e => {
+                const val = e.target.value
+                setSearchQuery(val)
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+                searchTimerRef.current = setTimeout(() => {
+                  if (!val.trim()) {
+                    fetchHistory(employeeFilter || undefined)
+                  } else {
+                    handleSearch(val)
+                  }
+                }, 300)
+              }}
               placeholder="搜索对话..."
               className="w-full pl-8 pr-3 py-2 bg-bg-tertiary border border-border-subtle rounded-xl text-xs text-text-primary outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
             />
@@ -970,8 +983,8 @@ export default function Chat() {
             </div>
           ) : (
             <>
-              {/* Current Sessions - only show when no employee filter is active */}
-              {sessions.length > 0 && employeeFilter === '' && (
+              {/* Current Sessions - hide when searching or employee filter is active */}
+              {sessions.length > 0 && employeeFilter === '' && searchQuery.trim() === '' && (
                 <div className="mb-4">
                   <div className="flex items-center gap-2 mb-2 px-2">
                     <Clock size={12} className="text-text-tertiary" />
@@ -1065,15 +1078,17 @@ export default function Chat() {
                 </div>
               )}
 
-              {/* History - grouped by time (exclude sessions already in current sessions) */}
+              {/* History - grouped by time (exclude sessions already in current sessions, unless searching) */}
               {conversations.length > 0 && (
                 <div className="space-y-4">
                   {(() => {
                     // Deduplicate by session id first
                     const seenKeys = new Set<string>()
+                    const isSearching = searchQuery.trim() !== ''
                     const uniqueConversations = conversations.filter(conv => {
                       if (seenKeys.has(conv.id)) return false
                       seenKeys.add(conv.id)
+                      if (isSearching) return true
                       return !sessions.some(s => s.key === conv.id)
                     })
                     // Group by time
