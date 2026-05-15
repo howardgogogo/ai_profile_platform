@@ -1,0 +1,694 @@
+@import "tailwindcss";
+
+@theme {
+  /*
+   * AI Employee Platform - Modern 3D Design System
+   * Clean, Minimal, Orange Accent
+   * 简洁 · 立体 · 现代
+   */
+
+  /* ========== 基础色系 - 温暖浅灰背景 ========== */
+  --color-bg-primary: #faf9f7;
+  --color-bg-secondary: #ffffff;
+  --color-bg-tertiary: #f5f4f2;
+  --color-bg-elevated: #ffffff;
+  --color-bg-subtle: #faf9f8;
+
+  /* ========== 边框和分隔线 - 极细半透明 ========== */
+  --color-border-subtle: rgba(20, 10, 5, 0.05);
+  --color-border-medium: rgba(20, 10, 5, 0.08);
+  --color-border-strong: rgba(20, 10, 5, 0.12);
+  --color-border-glass: rgba(255, 255, 255, 0.6);
+  --color-border-highlight: rgba(255, 255, 255, 0.9);
+
+  /* ========== 文字颜色 - 深灰暖调 ========== */
+  --color-text-primary: #1a1816;
+  --color-text-secondary: #5a5450;
+  --color-text-tertiary: #8b8580;
+  --color-text-muted: rgba(90, 84, 80, 0.5);
+  --color-text-inverse: #ffffff;
+
+  /* ========== 主色调 - 活力橙色 ========== */
+  --color-primary: #f97316;
+  --color-primary-light: #fb923c;
+  --color-primary-dark: #ea580c;
+  --color-primary-lighter: rgba(249, 115, 22, 0.06);
+  --color-primary-light-bg: rgba(249, 115, 22, 0.08);
+  --color-primary-glow: rgba(249, 115, 22, 0.25);
+  --color-primary-shadow: rgba(249, 115, 22, 0.3);
+
+  /* ========== 橙色渐变系统 ========== */
+  --gradient-orange-start: #fb923c;
+  --gradient-orange-mid: #f97316;
+  --gradient-orange-end: #ea580c;
+  --gradient-orange-warm: #ff8a4c;
+  --gradient-orange-deep: #c2410c;
+
+  /* ========== 辅助色 ========== */
+  --color-success: #10b981;
+  --color-success-light: #34d399;
+  --color-success-bg: rgba(16, 185, 129, 0.08);
+  --color-warning: #f59e0b;
+  --color-warning-bg: rgba(245, 158, 11, 0.08);
+  --color-error: #ef4444;
+  --color-error-light: #f87171;
+  --color-error-bg: rgba(239, 68, 68, 0.08);
+  --color-info: #3b82f6;
+  --color-info-bg: rgba(59, 130, 246, 0.08);
+
+  /* ========== 玻璃态 - 更通透 ========== */
+  --color-glass: rgba(255, 255, 255, 0.65);
+  --color-glass-light: rgba(255, 255, 255, 0.45);
+  --color-glass-dark: rgba(255, 255, 255, 0.8);
+  --color-glass-subtle: rgba(255, 255, 255, 0.55);
+
+  /* ========== 阴影 - 多层立体感 ========== */
+  /* 单层阴影 - 轻触底 */
+  --shadow-sm: 0 1px 2px rgba(20, 10, 5, 0.04);
+  /* 双层阴影 - 轻微悬浮 */
+  --shadow-md: 0 4px 12px rgba(20, 10, 5, 0.06), 0 1px 3px rgba(20, 10, 5, 0.03);
+  /* 三层阴影 - 明显悬浮 */
+  --shadow-lg: 0 8px 24px rgba(20, 10, 5, 0.08), 0 4px 12px rgba(20, 10, 5, 0.04), 0 1px 4px rgba(20, 10, 5, 0.02);
+  /* 四层阴影 - 强烈悬浮 */
+  --shadow-xl: 0 16px 48px rgba(20, 10, 5, 0.1), 0 8px 24px rgba(20, 10, 5, 0.06), 0 2px 8px rgba(20, 10, 5, 0.03);
+  /* 橙色光晕阴影 */
+  --shadow-glow: 0 8px 32px rgba(249, 115, 22, 0.2), 0 0 20px rgba(249, 115, 22, 0.1);
+  --shadow-glow-strong: 0 12px 48px rgba(249, 115, 22, 0.3), 0 0 32px rgba(249, 115, 22, 0.15);
+  /* 按钮悬停阴影 */
+  --shadow-hover: 0 12px 40px rgba(20, 10, 5, 0.12), 0 6px 20px rgba(20, 10, 5, 0.08);
+
+  /* ========== 圆角 - 大圆角现代风格 ========== */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+  --radius-3xl: 36px;
+
+  /* ========== 渐变定义 ========== */
+  --gradient-primary: linear-gradient(135deg, var(--gradient-orange-start) 0%, var(--gradient-orange-mid) 50%, var(--gradient-orange-end) 100%);
+  --gradient-primary-subtle: linear-gradient(135deg, rgba(251, 146, 60, 0.1) 0%, rgba(249, 115, 22, 0.05) 100%);
+  --gradient-bg: linear-gradient(180deg, var(--color-bg-primary) 0%, var(--color-bg-secondary) 100%);
+  --gradient-card: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.6) 100%);
+}
+
+/* 基础样式 */
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-bg-primary);
+  background-image:
+    radial-gradient(ellipse at top, rgba(251, 146, 60, 0.03) 0%, transparent 50%),
+    radial-gradient(ellipse at bottom right, rgba(249, 115, 22, 0.02) 0%, transparent 50%);
+  color: var(--color-text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 滚动条 - 简约风格 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(20, 10, 5, 0.15) 0%, rgba(20, 10, 5, 0.1) 100%);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(20, 10, 5, 0.2) 0%, rgba(20, 10, 5, 0.15) 100%);
+}
+
+/* 对话列表滚动条 */
+.overflow-y-auto::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.overflow-y-auto::-webkit-scrollbar-thumb {
+  background: transparent;
+  transition: background 0.2s;
+}
+
+.overflow-y-auto:hover::-webkit-scrollbar-thumb {
+  background: var(--color-border-medium);
+}
+
+/* 玻璃态效果 - 简洁通透 */
+.glass {
+  background: var(--color-glass);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid var(--color-border-highlight);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    var(--shadow-md);
+}
+
+.glass-card {
+  background: var(--color-glass-dark);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  border: 1px solid var(--color-border-highlight);
+  box-shadow: var(--shadow-md);
+}
+
+/* 3D 卡片效果 - 多层阴影 */
+.card-surface {
+  background: linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-subtle) 100%);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    var(--shadow-sm);
+}
+
+.card-elevated {
+  background: linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-subtle) 100%);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    var(--shadow-md);
+}
+
+/* 3D 悬浮卡片 */
+.card-3d {
+  background: linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-subtle) 100%);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    inset 0 -1px 0 rgba(20, 10, 5, 0.03),
+    0 4px 12px rgba(20, 10, 5, 0.06),
+    0 1px 3px rgba(20, 10, 5, 0.03);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
+}
+
+.card-3d::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.4) 0%, transparent 60%);
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.card-3d:hover {
+  transform: translateY(-3px) scale(1.01);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    inset 0 -1px 0 rgba(20, 10, 5, 0.03),
+    0 16px 48px rgba(20, 10, 5, 0.14),
+    0 8px 24px rgba(20, 10, 5, 0.08),
+    0 2px 6px rgba(20, 10, 5, 0.04);
+  border-color: rgba(249, 115, 22, 0.2);
+}
+
+/* 3D 区域/库块 - 更强立体感，用于卡片网格中的区块 */
+.block-3d {
+  background: linear-gradient(160deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    var(--color-bg-secondary) 40%,
+    var(--color-bg-subtle) 100%
+  );
+  border: 1px solid var(--color-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    inset 0 -2px 0 rgba(20, 10, 5, 0.04),
+    inset 2px 0 0 rgba(255, 255, 255, 0.5),
+    0 6px 20px rgba(20, 10, 5, 0.08),
+    0 2px 8px rgba(20, 10, 5, 0.04);
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.block-3d::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, transparent 100%);
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.block-3d::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 40%;
+  background: linear-gradient(0deg, rgba(20, 10, 5, 0.02) 0%, transparent 100%);
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.block-3d:hover {
+  transform: translateY(-4px) rotateX(1deg);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    inset 0 -2px 0 rgba(20, 10, 5, 0.04),
+    inset 2px 0 0 rgba(255, 255, 255, 0.5),
+    0 20px 60px rgba(20, 10, 5, 0.15),
+    0 10px 30px rgba(20, 10, 5, 0.08),
+    0 4px 12px rgba(20, 10, 5, 0.05),
+    0 0 0 1px rgba(249, 115, 22, 0.08);
+  border-color: rgba(249, 115, 22, 0.25);
+}
+
+/* 渐变背景 - 橙色主题 */
+.gradient-primary {
+  background: var(--gradient-primary);
+  box-shadow: 0 4px 16px rgba(249, 115, 22, 0.25);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.gradient-primary:hover {
+  box-shadow: 0 8px 24px rgba(249, 115, 22, 0.35), 0 2px 8px rgba(249, 115, 22, 0.2);
+  transform: translateY(-1px);
+}
+
+.gradient-orange-glow {
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.08) 0%, rgba(251, 146, 60, 0.04) 100%);
+}
+
+/* 3D 按钮样式 */
+.btn-3d {
+  background: var(--gradient-primary);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-lg);
+  color: white;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 4px 12px rgba(249, 115, 22, 0.25),
+    0 1px 3px rgba(249, 115, 22, 0.15);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-3d::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, transparent 50%);
+  pointer-events: none;
+}
+
+.btn-3d:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 8px 24px rgba(249, 115, 22, 0.35),
+    0 4px 12px rgba(249, 115, 22, 0.25);
+}
+
+.btn-3d:active {
+  transform: translateY(0);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.1),
+    0 2px 8px rgba(249, 115, 22, 0.2);
+}
+
+/* 光晕效果 */
+.glow-primary {
+  box-shadow: var(--shadow-glow);
+}
+
+.glow-primary-strong {
+  box-shadow: var(--shadow-glow-strong);
+}
+
+/* 动画 - 流畅自然 */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes shimmer {
+  0% { background-position: -1000px 0; }
+  100% { background-position: 1000px 0; }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes glow {
+  0%, 100% { box-shadow: 0 0 20px rgba(249, 115, 22, 0.2); }
+  50% { box-shadow: 0 0 32px rgba(249, 115, 22, 0.35); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.25s ease-out;
+}
+
+.animate-slide-up {
+  animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-slide-down {
+  animation: slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-scale-in {
+  animation: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-pulse-slow {
+  animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-float {
+  animation: float 3s ease-in-out infinite;
+}
+
+.animate-glow {
+  animation: glow 2s ease-in-out infinite;
+}
+
+/* 轮播卡片滑入滑出动画 - 匹配左侧导航栏高度 */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(40px) scale(0.97);
+    filter: brightness(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes slideOutLeft {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: brightness(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-40px) scale(0.97);
+    filter: brightness(0.95);
+  }
+}
+
+@keyframes slideOutRight {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: brightness(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(40px) scale(0.97);
+    filter: brightness(0.95);
+  }
+}
+
+.animate-slide-in {
+  animation: slideIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-slide-out-left {
+  animation: slideOutLeft 0.35s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-slide-out-right {
+  animation: slideOutRight 0.35s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-bg-tertiary) 0%,
+    var(--color-bg-secondary) 50%,
+    var(--color-bg-tertiary) 100%
+  );
+  background-size: 1000px 100%;
+  animation: shimmer 2s infinite;
+}
+
+/* 文字渐变 - 橙色主题 */
+.text-gradient {
+  background: var(--gradient-primary);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.text-gradient-subtle {
+  background: linear-gradient(135deg, var(--gradient-orange-start) 0%, var(--gradient-orange-end) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* 背景装饰 - 极简网格 */
+.bg-gradient-mesh {
+  background-image:
+    radial-gradient(at 40% 20%, rgba(249, 115, 22, 0.08) 0px, transparent 50%),
+    radial-gradient(at 80% 40%, rgba(251, 146, 60, 0.06) 0px, transparent 50%),
+    radial-gradient(at 60% 80%, rgba(234, 88, 12, 0.04) 0px, transparent 50%);
+}
+
+/* 光球效果 - 柔和氛围 */
+.gradient-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.gradient-orb-orange {
+  background: radial-gradient(circle, rgba(249, 115, 22, 0.3) 0%, transparent 70%);
+}
+
+.gradient-orb-soft {
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.2) 0%, transparent 70%);
+}
+
+/* 按钮渐变悬停 */
+.btn-gradient-hover {
+  position: relative;
+  overflow: hidden;
+  transition: all 0.3s ease;
+}
+
+.btn-gradient-hover::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.08) 0%, rgba(234, 88, 12, 0.08) 100%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.btn-gradient-hover:hover::before {
+  opacity: 1;
+}
+
+/* 图标渐变容器 - 3D 效果 */
+.icon-gradient {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-lg);
+  color: white;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.icon-gradient-orange {
+  background: var(--gradient-primary);
+}
+
+.icon-gradient-blue {
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+}
+
+.icon-gradient-purple {
+  background: linear-gradient(135deg, #a855f7 0%, #9333ea 100%);
+}
+
+.icon-gradient-green {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+}
+
+/* 玻璃态按钮 */
+.btn-glass {
+  background: var(--color-glass);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  border: 1px solid var(--color-border-highlight);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    var(--shadow-sm);
+  transition: all 0.2s ease;
+}
+
+.btn-glass:hover {
+  background: var(--color-glass-dark);
+  border-color: var(--color-border-medium);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    var(--shadow-md);
+}
+
+/* 输入框样式 - 3D 内凹效果 */
+.input-modern {
+  background: linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-subtle) 100%);
+  border: 1px solid var(--color-border-medium);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  font-size: 14px;
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    0 1px 2px rgba(20, 10, 5, 0.04);
+  transition: all 0.2s ease;
+}
+
+.input-modern:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    0 0 0 3px rgba(249, 115, 22, 0.12),
+    0 2px 8px rgba(249, 115, 22, 0.1);
+}
+
+.input-3d {
+  background: linear-gradient(180deg, var(--color-bg-subtle) 0%, var(--color-bg-secondary) 100%);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px 18px;
+  font-size: 14px;
+  box-shadow:
+    inset 0 2px 4px rgba(20, 10, 5, 0.03),
+    0 1px 2px rgba(20, 10, 5, 0.04);
+  transition: all 0.2s ease;
+}
+
+.input-3d:focus {
+  outline: none;
+  background: var(--color-bg-secondary);
+  border-color: var(--color-primary);
+  box-shadow:
+    inset 0 2px 4px rgba(20, 10, 5, 0.02),
+    0 0 0 3px rgba(249, 115, 22, 0.12),
+    0 4px 16px rgba(249, 115, 22, 0.15);
+}
+
+/* 卡片悬浮效果 - 增强 3D 感 */
+.card-hover {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.card-hover:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-hover);
+}
+
+/* 3D 徽章样式 */
+.badge-3d {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: 600;
+  background: linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-subtle) 100%);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--color-border-highlight),
+    0 2px 4px rgba(20, 10, 5, 0.06);
+}
+
+.badge-3d.orange {
+  background: var(--gradient-primary);
+  color: white;
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 4px 12px rgba(249, 115, 22, 0.25);
+}
+
+/* 分隔线样式 */
+.divider-subtle {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--color-border-medium) 50%, transparent 100%);
+  opacity: 0.5;
+}
+
+.divider-strong {
+  height: 1px;
+  background: var(--color-border-medium);
+}
+
+/* 高光边框 */
+.border-highlight {
+  border: 1px solid var(--color-border-highlight);
+}
+
+/* 顶部高光效果 - 模拟光源 */
+.highlight-top {
+  box-shadow: inset 0 1px 0 var(--color-border-highlight);
+}
+
+/* 底部阴影 - 增强悬浮感 */
+.shadow-bottom {
+  box-shadow: 0 4px 12px rgba(20, 10, 5, 0.08);
+}

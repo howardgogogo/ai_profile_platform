@@ -1,0 +1,1519 @@
+// API client for Hermes Koa Gateway
+
+// Always use relative URL to go through Vite proxy, avoiding CORS preflight
+const API_URL = ''
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface TokenResponse {
+  access_token: string
+  refresh_token: string
+  token_type: string
+}
+
+export interface AuthUser {
+  id: string
+  username: string
+  email: string
+  role: string
+  created_at: number
+}
+
+export interface AgentInfo {
+  id: string
+  name: string
+  identity?: {
+    name?: string
+    emoji?: string
+    avatar?: string
+    theme?: string
+    avatarUrl?: string
+  }
+}
+
+export interface AgentListResult {
+  defaultId: string
+  mainKey: string
+  scope: string
+  agents: AgentInfo[]
+}
+
+export interface AgentFileEntry {
+  name: string
+  path: string
+  missing: boolean
+  size: number
+  updatedAtMs: number
+}
+
+export interface AgentFilesResult {
+  agentId: string
+  workspace: string
+  files: AgentFileEntry[]
+}
+
+export interface AgentFileContent {
+  agentId: string
+  workspace: string
+  file: { name: string; content: string }
+}
+
+export interface Session {
+  key: string
+  title?: string
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface SessionDetail {
+  id: string
+  messages: Array<{
+    role: string
+    content: string
+    timestamp: string | null
+  }>
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface Skill {
+  name: string
+  description: string
+  source?: string
+  disabled?: boolean
+}
+
+export interface SlashCommandInfo {
+  name: string
+  description: string
+  argument_hint: string | null
+  aliases: string[]
+  category: string
+  scope: 'text' | 'native' | 'both'
+  source: 'builtin' | 'skill'
+  skill_name: string | null
+}
+
+export interface SlashCommandsResult {
+  agentId: string
+  commands: SlashCommandInfo[]
+}
+
+export interface AgentRunWaitResult {
+  runId: string
+  status: 'ok' | 'error' | 'timeout'
+  startedAt: number | null
+  endedAt: number | null
+  error: unknown
+}
+
+// ---------------------------------------------------------------------------
+// Token management
+// ---------------------------------------------------------------------------
+
+const ACCESS_TOKEN_KEY = 'hermes_access_token'
+const REFRESH_TOKEN_KEY = 'hermes_refresh_token'
+
+export function getAccessToken(): string | null {
+  return localStorage.getItem(ACCESS_TOKEN_KEY)
+}
+
+export function getRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_TOKEN_KEY)
+}
+
+function setTokens(access: string, refresh: string): void {
+  localStorage.setItem(ACCESS_TOKEN_KEY, access)
+  localStorage.setItem(REFRESH_TOKEN_KEY, refresh)
+}
+
+function clearTokens(): void {
+  localStorage.removeItem(ACCESS_TOKEN_KEY)
+  localStorage.removeItem(REFRESH_TOKEN_KEY)
+}
+
+export function isLoggedIn(): boolean {
+  return getAccessToken() !== null
+}
+
+// ---------------------------------------------------------------------------
+// Socket.IO Chat
+// ---------------------------------------------------------------------------
+
+import { io, Socket } from 'socket.io-client'
+
+let chatSocket: Socket | null = null
+
+export function getChatSocket(): Socket | null {
+  return chatSocket
+}
+
+export function connectChatSocket(): Socket | null {
+  const token = getAccessToken()
+  if (!token) return null
+
+  if (!chatSocket) {
+    chatSocket = io('/', {
+      auth: { token },
+      path: '/socket.io',
+      transports: ['websocket', 'polling'],
+    })
+  }
+  return chatSocket
+}
+
+export function disconnectChatSocket(): void {
+  if (chatSocket) {
+    chatSocket.disconnect()
+    chatSocket = null
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Core HTTP helper
+// ---------------------------------------------------------------------------
+
+let refreshPromise: Promise<boolean> | null = null
+
+async function parseErrorMessage(res: Response): Promise<string> {
+  const text = await res.text()
+  try {
+    const data = JSON.parse(text) as { detail?: string; message?: string }
+    return data.detail || data.message || `请求失败 (${res.status})`
+  } catch {
+    return text || `请求失败 (${res.status})`
+  }
+}
+
+async function tryRefreshToken(): Promise<boolean> {
+  const refresh = getRefreshToken()
+  if (!refresh) return false
+
+  // Deduplicate concurrent refresh attempts
+  if (refreshPromise) return refreshPromise
+
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refresh }),
+      })
+      if (!res.ok) return false
+      const data: TokenResponse = await res.json()
+      setTokens(data.access_token, data.refresh_token)
+      return true
+    } catch {
+      return false
+    } finally {
+      refreshPromise = null
+    }
+  })()
+
+  return refreshPromise
+}
+
+export async function fetchJSON<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const token = getAccessToken()
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+
+  let res = await fetch(`${API_URL}${path}`, { ...options, headers })
+
+  // On 401 attempt a silent token refresh and retry once
+  if (res.status === 401 && token) {
+    const refreshed = await tryRefreshToken()
+    if (refreshed) {
+      headers['Authorization'] = `Bearer ${getAccessToken()}`
+      res = await fetch(`${API_URL}${path}`, { ...options, headers })
+    } else {
+      clearTokens()
+      window.location.href = '/login'
+      throw new Error('Session expired')
+    }
+  }
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res))
+  }
+
+  return res.json() as Promise<T>
+}
+
+// ---------------------------------------------------------------------------
+// Auth functions
+// ---------------------------------------------------------------------------
+
+export async function register(
+  username: string,
+  email: string,
+  password: string,
+): Promise<TokenResponse> {
+  const data = await fetchJSON<TokenResponse>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, email, password }),
+  })
+  setTokens(data.access_token, data.refresh_token)
+  return data
+}
+
+export async function login(
+  username: string,
+  password: string,
+): Promise<TokenResponse> {
+  const data = await fetchJSON<TokenResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+  setTokens(data.access_token, data.refresh_token)
+  return data
+}
+
+export async function ssoLogin(infoxToken: string): Promise<TokenResponse> {
+  const data = await fetchJSON<TokenResponse>('/api/auth/sso', {
+    method: 'POST',
+    body: JSON.stringify({ infox_token: infoxToken }),
+  })
+  setTokens(data.access_token, data.refresh_token)
+  return data
+}
+
+export function logout(): void {
+  try {
+    clearTokens()
+  } catch (err) {
+    console.error('Failed to clear tokens:', err)
+  }
+  window.location.href = '/login'
+}
+
+export async function getMe(): Promise<AuthUser> {
+  const response = await fetchJSON<{ user: AuthUser }>('/api/auth/me')
+  return response.user
+}
+
+export async function generateApiToken(): Promise<{ api_token: string; expires_in_days: number }> {
+  return fetchJSON<{ api_token: string; expires_in_days: number }>('/api/auth/api-token', {
+    method: 'POST',
+  })
+}
+
+export async function changePassword(oldPassword: string, newPassword: string): Promise<{ message: string }> {
+  return fetchJSON<{ message: string }>('/api/auth/change-password', {
+    method: 'PUT',
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Agent functions
+// ---------------------------------------------------------------------------
+
+export async function listAgents(): Promise<AgentListResult> {
+  return fetchJSON<AgentListResult>('/api/hermes/profiles')
+}
+
+export async function createAgent(
+  name: string,
+  workspace?: string,
+): Promise<AgentInfo> {
+  return fetchJSON<AgentInfo>('/api/hermes/profiles', {
+    method: 'POST',
+    body: JSON.stringify({ name, workspace }),
+  })
+}
+
+export async function updateAgent(
+  agentId: string,
+  updates: { name?: string; workspace?: string; model?: string; avatar?: string },
+): Promise<Record<string, unknown>> {
+  return fetchJSON<Record<string, unknown>>(`/api/hermes/profiles/${encodeURIComponent(agentId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(updates),
+  })
+}
+
+export async function deleteAgent(
+  agentId: string,
+  deleteFiles?: boolean,
+): Promise<void> {
+  const params = deleteFiles ? '?delete_files=true' : ''
+  await fetchJSON<unknown>(`/api/hermes/profiles/${encodeURIComponent(agentId)}${params}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function listAgentFiles(
+  agentId: string,
+): Promise<AgentFilesResult> {
+  return fetchJSON<AgentFilesResult>(`/api/hermes/profiles/${encodeURIComponent(agentId)}/files`)
+}
+
+export async function getAgentFile(
+  agentId: string,
+  name: string,
+): Promise<AgentFileContent> {
+  return fetchJSON<AgentFileContent>(`/api/hermes/profiles/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`)
+}
+
+export async function setAgentFile(
+  agentId: string,
+  name: string,
+  content: string,
+): Promise<void> {
+  await fetchJSON<unknown>(
+    `/api/hermes/profiles/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Session functions
+// ---------------------------------------------------------------------------
+
+export async function listSessions(): Promise<Session[]> {
+  const res = await fetchJSON<{ sessions: any[] }>('/api/hermes/sessions')
+  return (res.sessions || []).map((s: any) => ({
+    key: s.id,
+    title: s.title || null,
+    created_at: s.started_at ? new Date(s.started_at * 1000).toISOString() : null,
+    updated_at: s.last_active ? new Date(s.last_active * 1000).toISOString() : null,
+  }))
+}
+
+export async function listRecentSessions(limit = 5): Promise<Session[]> {
+  const res = await fetchJSON<{ sessions: any[] }>(`/api/hermes/sessions?limit=${limit}`)
+  return (res.sessions || []).map((s: any) => ({
+    key: s.id,
+    title: s.title || null,
+    created_at: s.started_at ? new Date(s.started_at * 1000).toISOString() : null,
+    updated_at: s.last_active ? new Date(s.last_active * 1000).toISOString() : null,
+  }))
+}
+
+export async function getSession(key: string): Promise<SessionDetail> {
+  return fetchJSON<SessionDetail>(`/api/hermes/sessions/${encodeURIComponent(key)}`)
+}
+
+export async function deleteSession(key: string): Promise<void> {
+  await fetchJSON<unknown>(`/api/hermes/sessions/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function updateSessionTitle(
+  key: string,
+  title: string,
+): Promise<{ ok: boolean; key: string; title: string | null }> {
+  return fetchJSON<{ ok: boolean; key: string; title: string | null }>(
+    `/api/hermes/sessions/${encodeURIComponent(key)}/rename`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ title }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Chat functions (Socket.IO)
+// ---------------------------------------------------------------------------
+
+export async function sendChatMessage(
+  sessionKey: string,
+  message: string,
+): Promise<{ ok: boolean; runId: string | null }> {
+  return new Promise((resolve, reject) => {
+    const socket = connectChatSocket()
+    if (!socket) {
+      reject(new Error('Not connected to chat server'))
+      return
+    }
+
+    let resolved = false
+
+    const onStarted = (data: any) => {
+      // Server emits run.started without session_id field
+      // Just resolve on first run.started since each sendChatMessage has one-shot semantics
+      if (!resolved) {
+        resolved = true
+        cleanup()
+        resolve({ ok: true, runId: data.run_id })
+      }
+    }
+
+    const onError = (err: any) => {
+      if (!resolved) {
+        resolved = true
+        cleanup()
+        reject(new Error(err?.message || 'Chat error'))
+      }
+    }
+
+    const cleanup = () => {
+      socket.off('run.started', onStarted)
+      socket.off('run.error', onError)
+    }
+
+    socket.emit('run', {
+      input: message,
+      session_id: sessionKey,
+    })
+
+    socket.on('run.started', onStarted)
+    socket.on('run.error', onError)
+
+    // Timeout after 30 seconds
+    setTimeout(() => {
+      if (!resolved) {
+        resolved = true
+        cleanup()
+        reject(new Error('Chat timeout'))
+      }
+    }, 30000)
+  })
+}
+
+export async function waitForAgentRun(..._args: any[]): Promise<AgentRunWaitResult> {
+  // Hermes doesn't have a waitForAgentRun HTTP endpoint
+  // The run status comes through Socket.IO events
+  return {
+    runId: '',
+    status: 'ok',
+    startedAt: null,
+    endedAt: null,
+    error: null,
+  }
+}
+
+export async function uploadFileToWorkspace(
+  file: File,
+  targetDir = 'workspace/uploads',
+  employeeId?: string,
+): Promise<{ name: string; path: string }> {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('path', targetDir)
+
+  const token = getAccessToken()
+  const headers: Record<string, string> = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+
+  // If employeeId is provided, proxy to the employee's container
+  // Otherwise fall back to direct upload (for backward compatibility)
+  const endpoint = employeeId
+    ? `/api/hermes/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
+    : `/api/hermes/filemanager/upload`
+
+  const res = await fetch(`${API_URL}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }))
+    throw new Error(err.detail || 'Upload failed')
+  }
+  return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Other
+// ---------------------------------------------------------------------------
+
+export async function listSlashCommands(agentId?: string): Promise<SlashCommandsResult> {
+  const params = agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''
+  return fetchJSON<SlashCommandsResult>(`/api/hermes/commands${params}`)
+}
+
+export async function listSkills(): Promise<Skill[]> {
+  const data = await fetchJSON<{ categories: Array<{ skills: Skill[] }>; archived: Skill[] }>('/api/hermes/skills')
+  // Flatten skills from all categories
+  const allSkills: Skill[] = []
+  for (const cat of (data.categories || [])) {
+    for (const skill of (cat.skills || [])) {
+      allSkills.push(skill)
+    }
+  }
+  return allSkills
+}
+
+export async function deleteSkill(name: string): Promise<void> {
+  await fetchJSON(`/api/skills/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function toggleSkill(name: string, enabled: boolean): Promise<void> {
+  await fetchJSON(`/api/skills/${encodeURIComponent(name)}/toggle`, {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export async function uploadSkillZip(file: File): Promise<Skill> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const token = getAccessToken()
+  const headers: Record<string, string> = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+
+  const res = await fetch(`${API_URL}/api/skills/upload`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }))
+    throw new Error(err.detail || 'Upload failed')
+  }
+  return res.json()
+}
+
+export function downloadSkillUrl(name: string): string {
+  return `${API_URL}/api/skills/${encodeURIComponent(name)}/download`
+}
+
+export async function getStatus(): Promise<Record<string, unknown>> {
+  return fetchJSON<Record<string, unknown>>('/api/hermes/status')
+}
+
+export async function ping(): Promise<{ message: string }> {
+  // Check the user's OpenClaw container status, not just the gateway
+  return fetchJSON<{ message: string }>('/api/hermes/ping')
+}
+
+// ---------------------------------------------------------------------------
+// Container Info & Maintenance
+// ---------------------------------------------------------------------------
+
+export interface ContainerPort {
+  container_port: string
+  host_port: string | null
+}
+
+export interface ContainerInfo {
+  container_name: string | null
+  status: string
+  docker_id: string | null
+  created_at: string | null
+  ports?: ContainerPort[]
+}
+
+export async function getContainerInfo(): Promise<ContainerInfo> {
+  return fetchJSON<ContainerInfo>('/api/hermes/container/info')
+}
+
+export interface DoctorFixResult {
+  exit_code: number
+  stdout: string
+  stderr: string
+  restarted?: boolean
+}
+
+export async function runDoctorFix(): Promise<DoctorFixResult> {
+  return fetchJSON<DoctorFixResult>('/api/hermes/container/doctor-fix', {
+    method: 'POST',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Cron Jobs
+// ---------------------------------------------------------------------------
+
+export interface CronJob {
+  id: string
+  name: string
+  enabled: boolean
+  schedule_kind: string
+  schedule_display: string
+  schedule_expr: string | null
+  schedule_every_ms: number | null
+  message: string
+  deliver: boolean
+  channel: string | null
+  to: string | null
+  next_run_at_ms: number | null
+  last_run_at_ms: number | null
+  last_status: string | null
+  last_error: string | null
+  created_at_ms: number
+}
+
+export async function listCronJobs(includeDisabled = true): Promise<CronJob[]> {
+  const params = includeDisabled ? '?include_disabled=true' : ''
+  return fetchJSON<CronJob[]>(`/api/hermes/cron/jobs${params}`)
+}
+
+export async function createCronJob(params: {
+  name: string
+  message: string
+  every_seconds?: number
+  cron_expr?: string
+  at_iso?: string
+  deliver?: boolean
+  channel?: string
+  to?: string
+}): Promise<CronJob> {
+  return fetchJSON<CronJob>('/api/hermes/cron/jobs', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function deleteCronJob(jobId: string): Promise<void> {
+  await fetchJSON<unknown>(`/api/hermes/cron/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function toggleCronJob(jobId: string, enabled: boolean): Promise<CronJob> {
+  return fetchJSON<CronJob>(
+    `/api/hermes/cron/jobs/${encodeURIComponent(jobId)}/toggle`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    },
+  )
+}
+
+export async function runCronJob(jobId: string): Promise<void> {
+  await fetchJSON<unknown>(
+    `/api/hermes/cron/jobs/${encodeURIComponent(jobId)}/run`,
+    { method: 'POST' },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+export interface ModelChoice {
+  id: string
+  name: string
+  provider: string
+  contextWindow?: number
+  reasoning?: boolean
+}
+
+export interface ModelsResult {
+  models: ModelChoice[]
+  configuredModel: string
+  configuredProviders: Record<string, unknown>
+}
+
+export async function listModels(): Promise<ModelsResult> {
+  // Get providers from platform config endpoint
+  try {
+    const config = await fetchJSON<{ default_model: string; configured_providers: Record<string, any> }>('/api/hermes/models/config')
+    // Get available models from the models list
+    let models: ModelChoice[] = []
+    try {
+      const modelsData = await fetchJSON<{ models: ModelChoice[] }>('/api/hermes/models')
+      models = modelsData.models || []
+    } catch {
+      // Fall back to empty models list
+    }
+    return {
+      models,
+      configuredModel: config.default_model || '',
+      configuredProviders: config.configured_providers || {},
+    }
+  } catch {
+    return {
+      models: [],
+      configuredModel: '',
+      configuredProviders: {},
+    }
+  }
+}
+
+export async function updateModelsConfig(params: {
+  providers?: Record<string, unknown>
+  defaultModel?: string
+}): Promise<void> {
+  await fetchJSON<unknown>('/api/hermes/models/config', {
+    method: 'PUT',
+    body: JSON.stringify(params),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// File manager (~/.openclaw)
+// ---------------------------------------------------------------------------
+
+export interface FileEntry {
+  name: string
+  path: string
+  type: 'file' | 'directory'
+  size: number | null
+  content_type?: string | null
+  modified: string
+}
+
+export interface BrowseResult {
+  type: 'directory'
+  path: string
+  root: string
+  items: FileEntry[]
+}
+
+export interface FileContentResult {
+  type: 'file'
+  path: string
+  name: string
+  size: number
+  content_type: string
+  modified: string
+  content?: string
+}
+
+export async function browseFiles(dirPath = ''): Promise<BrowseResult> {
+  const params = dirPath ? `?path=${encodeURIComponent(dirPath)}` : ''
+  return fetchJSON<BrowseResult>(`/api/hermes/files/list${params}`)
+}
+
+export async function downloadFileUrl(filePath: string): Promise<string> {
+  const token = getAccessToken()
+  const params = `?path=${encodeURIComponent(filePath)}`
+  return `${API_URL}/api/hermes/filemanager/download${params}${token ? `&token=${token}` : ''}`
+}
+
+export async function uploadFile(file: File, dirPath = '', employeeId?: string): Promise<FileEntry> {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (dirPath) formData.append('path', dirPath)
+
+  const token = getAccessToken()
+  const headers: Record<string, string> = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+
+  // If employeeId is provided, proxy to the employee's container
+  const endpoint = employeeId
+    ? `/api/hermes/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
+    : `/api/hermes/filemanager/upload`
+
+  const res = await fetch(`${API_URL}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  })
+  if (!res.ok) {
+    const body = await res.text()
+    throw new Error(`Upload failed: ${body}`)
+  }
+  return res.json()
+}
+
+export async function deleteFile(filePath: string): Promise<void> {
+  await fetchJSON<unknown>(
+    `/api/hermes/files/delete?path=${encodeURIComponent(filePath)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function createDirectory(dirPath: string): Promise<void> {
+  await fetchJSON<unknown>(
+    `/api/hermes/files/mkdir?path=${encodeURIComponent(dirPath)}`,
+    { method: 'POST' },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Skills marketplace (skills.sh)
+// ---------------------------------------------------------------------------
+
+export interface SkillSearchResult {
+  slug: string
+  url: string
+  installs: string
+}
+
+export async function searchSkills(
+  query: string,
+  limit = 10,
+): Promise<{ results: SkillSearchResult[] }> {
+  return fetchJSON<{ results: SkillSearchResult[] }>(
+    '/api/hermes/marketplaces/skills/search',
+    {
+      method: 'POST',
+      body: JSON.stringify({ query, limit }),
+    },
+  )
+}
+
+export async function installSkill(
+  slug: string,
+): Promise<{ ok: boolean; output: string }> {
+  return fetchJSON<{ ok: boolean; output: string }>(
+    '/api/hermes/marketplaces/skills/install',
+    {
+      method: 'POST',
+      body: JSON.stringify({ slug }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Git repo skill scanning & installation
+// ---------------------------------------------------------------------------
+
+export interface GitSkillInfo {
+  name: string
+  description: string
+  relativePath: string
+}
+
+export interface GitScanResult {
+  repo: string
+  repoName: string
+  skills: GitSkillInfo[]
+  cacheKey: string
+}
+
+export async function scanGitSkills(url: string): Promise<GitScanResult> {
+  return fetchJSON<GitScanResult>(
+    '/api/hermes/marketplaces/git/scan-skills',
+    {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    },
+  )
+}
+
+export async function installGitSkills(
+  cacheKey: string,
+  skillNames: string[],
+): Promise<{ ok: boolean; installed: string[]; errors: string[] }> {
+  return fetchJSON<{ ok: boolean; installed: string[]; errors: string[] }>(
+    '/api/hermes/marketplaces/git/install-skills',
+    {
+      method: 'POST',
+      body: JSON.stringify({ cacheKey, skillNames }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Channels
+// ---------------------------------------------------------------------------
+
+export interface ChannelAccountSnapshot {
+  accountId: string
+  name?: string | null
+  enabled?: boolean | null
+  configured?: boolean | null
+  linked?: boolean | null
+  running?: boolean | null
+  connected?: boolean | null
+  reconnectAttempts?: number | null
+  lastConnectedAt?: number | null
+  lastError?: string | null
+  mode?: string
+  webhookUrl?: string
+  [key: string]: unknown
+}
+
+export interface ChannelMetaEntry {
+  id: string
+  label: string
+  detailLabel: string
+  systemImage?: string
+}
+
+export interface ChannelsStatusResult {
+  ts: number
+  channelOrder: string[]
+  channelLabels: Record<string, string>
+  channelDetailLabels?: Record<string, string>
+  channelSystemImages?: Record<string, string>
+  channelMeta?: ChannelMetaEntry[]
+  channels: Record<string, unknown>
+  channelAccounts: Record<string, ChannelAccountSnapshot[]>
+  channelDefaultAccountId: Record<string, string>
+}
+
+export async function getChannelsStatus(probe = false): Promise<ChannelsStatusResult> {
+  const params = probe ? '?probe=true' : ''
+  return fetchJSON<ChannelsStatusResult>(`/api/hermes/channels/status${params}`)
+}
+
+export async function getConfiguredChannels(): Promise<{ success: boolean; channels: string[] }> {
+  return fetchJSON<{ success: boolean; channels: string[] }>('/api/hermes/channels/configured')
+}
+
+export async function getChannelConfig(channelType: string): Promise<{ config: Record<string, unknown> | null }> {
+  return fetchJSON<{ config: Record<string, unknown> | null }>(
+    `/api/hermes/channels/${encodeURIComponent(channelType)}/config`,
+  )
+}
+
+export async function saveChannelConfig(
+  channelType: string,
+  config: Record<string, unknown>,
+): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(
+    `/api/hermes/channels/${encodeURIComponent(channelType)}/config`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    },
+  )
+}
+
+export async function deleteChannelConfig(channelType: string): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(
+    `/api/hermes/channels/${encodeURIComponent(channelType)}/config`,
+    { method: 'DELETE' },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Gateway control
+// ---------------------------------------------------------------------------
+
+export async function restartGateway(): Promise<{ success: boolean; message: string }> {
+  return fetchJSON<{ success: boolean; message: string }>('/api/hermes/settings/gateway/restart', {
+    method: 'POST',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Plugins / Extensions
+// ---------------------------------------------------------------------------
+
+export interface PluginInfo {
+  name: string
+  description: string
+  source: string
+  version?: string
+  installedAt?: string
+  enabled?: boolean
+  agents: Array<{ name: string; description: string; model: string | null }>
+  commands: Array<{ name: string; description: string; argument_hint: string | null }>
+  skills: string[]
+}
+
+export async function listPlugins(): Promise<PluginInfo[]> {
+  return fetchJSON<PluginInfo[]>('/api/hermes/plugins')
+}
+
+export async function installPlugin(spec: string): Promise<{ ok: boolean; output: string }> {
+  return fetchJSON<{ ok: boolean; output: string }>('/api/hermes/plugins/install', {
+    method: 'POST',
+    body: JSON.stringify({ spec }),
+  })
+}
+
+export async function uninstallPlugin(name: string): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(`/api/hermes/plugins/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function logoutChannel(
+  channelType: string,
+  accountId?: string,
+): Promise<Record<string, unknown>> {
+  return fetchJSON<Record<string, unknown>>(
+    `/api/hermes/channels/${encodeURIComponent(channelType)}/logout`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ accountId }),
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// AI Employee APIs
+// ---------------------------------------------------------------------------
+
+export interface AIEmployee {
+  id: string
+  name: string
+  role: string
+  avatar: string
+  emoji: string
+  bio: string
+  persona: {
+    description: string
+    personality: string[]
+    tone: string
+    expertise: string[]
+  }
+  status: string
+  is_core: boolean
+  skills?: Array<{ name: string; enabled: boolean }>
+}
+
+export async function listEmployees(): Promise<{ employees: AIEmployee[] }> {
+  const data = await fetchJSON<{ profiles: HermesProfile[] }>('/api/hermes/profiles')
+  return {
+    employees: (data.profiles || []).map(profileToEmployee)
+  }
+}
+
+interface HermesProfile {
+  name: string
+  alias: string
+  role: string
+  model: string
+  provider: string
+  gateway: string
+  avatar: string
+  description: string
+  keywords: string[]
+  personality: string
+  skills_preferences: { enabled: string[]; disabled: string[] }
+  mcp_services: Array<{ name: string; endpoint: string; enabled: boolean; auth_token: string }>
+  active: boolean
+}
+
+function profileToEmployee(p: HermesProfile): AIEmployee {
+  return {
+    id: p.name,
+    name: p.alias || p.name,
+    role: p.role || '',
+    avatar: p.avatar || '',
+    emoji: '',
+    bio: p.description || '',
+    persona: {
+      description: p.description || '',
+      personality: p.personality ? [p.personality] : [],
+      tone: '',
+      expertise: p.keywords || [],
+    },
+    status: p.active ? 'active' : 'inactive',
+    is_core: false,
+    skills: p.skills_preferences?.enabled.map(name => ({ name, enabled: true })) || [],
+  }
+}
+
+export async function getEmployee(employeeId: string): Promise<AIEmployee> {
+  const data = await fetchJSON<{ profile: HermesProfile }>(`/api/hermes/profiles/${encodeURIComponent(employeeId)}`)
+  return profileToEmployee(data.profile)
+}
+
+export async function createEmployee(data: {
+  id: string
+  name: string
+  role: string
+  avatar?: string
+  emoji?: string
+  bio?: string
+  persona_description?: string
+  persona_tone?: string
+  persona_personality?: string[]
+  persona_expertise?: string[]
+  status?: string
+  is_core?: boolean
+}): Promise<{ id: string; name: string; message: string }> {
+  return fetchJSON<{ id: string; name: string; message: string }>('/api/hermes/profiles', {
+    method: 'POST',
+    body: JSON.stringify({ name: data.id, alias: data.name, model: 'MiniMax-M2.7' }),
+  })
+}
+
+export async function updateEmployee(employeeId: string, data: {
+  name?: string
+  role?: string
+  avatar?: string
+  emoji?: string
+  bio?: string
+  persona_description?: string
+  persona_tone?: string
+  persona_personality?: string[]
+  persona_expertise?: string[]
+  status?: string
+  is_core?: boolean
+}): Promise<{ id: string; name: string; message: string }> {
+  return fetchJSON<{ id: string; name: string; message: string }>(
+    `/api/hermes/employees/${encodeURIComponent(employeeId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    },
+  )
+}
+
+export async function deleteEmployee(employeeId: string): Promise<{ id: string; message: string }> {
+  return fetchJSON<{ id: string; message: string }>(
+    `/api/hermes/profiles/${encodeURIComponent(employeeId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Employee Container Management
+// ---------------------------------------------------------------------------
+
+export interface EmployeeContainerInfo {
+  container_name: string | null
+  status: string | null  // "none" | "creating" | "running" | "paused" | "archived"
+  docker_id: string | null
+  created_at: string | null
+  ports?: { container_port: string; host_port: string | null }[]
+}
+
+export async function getEmployeeContainerInfo(employeeId: string): Promise<EmployeeContainerInfo> {
+  return fetchJSON<EmployeeContainerInfo>(
+    `/api/hermes/employees/${encodeURIComponent(employeeId)}/container/info`
+  )
+}
+
+export async function startEmployeeContainer(employeeId: string): Promise<{ ok: boolean; container_id?: string; status?: string }> {
+  return fetchJSON<{ ok: boolean; container_id?: string; status?: string }>(
+    `/api/admin/employees/${encodeURIComponent(employeeId)}/container/start`,
+    { method: 'POST' }
+  )
+}
+
+export async function pauseEmployeeContainer(employeeId: string): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(
+    `/api/admin/employees/${encodeURIComponent(employeeId)}/container/pause`,
+    { method: 'POST' }
+  )
+}
+
+export async function deleteEmployeeContainer(employeeId: string): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(
+    `/api/admin/employees/${encodeURIComponent(employeeId)}/container`,
+    { method: 'DELETE' }
+  )
+}
+
+export async function assignSkill(employeeId: string, skillName: string, enabled = true): Promise<{ message: string }> {
+  return fetchJSON<{ message: string }>(
+    `/api/employees/${encodeURIComponent(employeeId)}/skills`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ skill_name: skillName, enabled }),
+    },
+  )
+}
+
+export async function removeSkill(employeeId: string, skillName: string): Promise<{ message: string }> {
+  return fetchJSON<{ message: string }>(
+    `/api/employees/${encodeURIComponent(employeeId)}/skills/${encodeURIComponent(skillName)}`,
+    { method: 'DELETE' },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Employee Channel Configuration
+// ---------------------------------------------------------------------------
+
+export interface EmployeeChannelConfig {
+  id?: string
+  channel_type: string
+  enabled: boolean
+  config: Record<string, any>
+}
+
+export interface ChannelDefinition {
+  name: string
+  fields: Array<{
+    key: string
+    label: string
+    type: 'text' | 'password' | 'email' | 'number'
+    required: boolean
+    hint?: string
+  }>
+}
+
+export async function getEmployeeChannelDefinitions(employeeId: string): Promise<{ channels: Record<string, ChannelDefinition> }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/channels/definitions`)
+}
+
+export async function getEmployeeChannels(employeeId: string): Promise<{ channels: EmployeeChannelConfig[] }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/channels`)
+}
+
+export async function getEmployeeChannelConfig(employeeId: string, channelType: string): Promise<EmployeeChannelConfig> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/channels/${encodeURIComponent(channelType)}`)
+}
+
+export async function saveEmployeeChannelConfig(
+  employeeId: string,
+  channelType: string,
+  config: { enabled: boolean; config: Record<string, any> }
+): Promise<{ id: string; message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/channels/${encodeURIComponent(channelType)}`, {
+    method: 'POST',
+    body: JSON.stringify(config),
+  })
+}
+
+export async function deleteEmployeeChannelConfig(
+  employeeId: string,
+  channelType: string,
+): Promise<{ message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/channels/${encodeURIComponent(channelType)}`, {
+    method: 'DELETE',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Employee Sessions
+// ---------------------------------------------------------------------------
+
+export interface UserSession {
+  id: string
+  user_id: string
+  employee_id: string
+  session_key: string
+  title: string | null
+  status: 'active' | 'archived' | 'closed'
+  session_metadata: Record<string, any>
+  created_at: string
+  updated_at: string
+  archived_at: string | null
+}
+
+export interface SessionMessage {
+  id: number
+  user_id: string
+  employee_id: string
+  session_key: string
+  message: string
+  reply: string
+  created_at: string
+}
+
+export async function listEmployeeSessions(
+  employeeId: string,
+  status?: 'active' | 'archived' | 'all',
+): Promise<{ sessions: UserSession[] }> {
+  const params = status && status !== 'all' ? `?status=${status}` : ''
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/sessions${params}`)
+}
+
+export async function createEmployeeSession(
+  employeeId: string,
+  title?: string,
+): Promise<UserSession> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/sessions`, {
+    method: 'POST',
+    body: JSON.stringify({ title }),
+  })
+}
+
+export async function getEmployeeSession(
+  employeeId: string,
+  sessionKey: string,
+): Promise<{ session: UserSession; messages: SessionMessage[] }> {
+  const result = await fetchJSON<{ session: UserSession; messages: any[] }>(`/api/employees/${encodeURIComponent(employeeId)}/sessions/${encodeURIComponent(sessionKey)}`)
+  // Transform backend messages to frontend format
+  if (result.messages) {
+    result.messages = result.messages.map((msg: any) => ({
+      role: 'user',
+      content: msg.message,
+      timestamp: msg.created_at,
+      reply: msg.reply,
+    }))
+  }
+  return result as any
+}
+
+export async function updateEmployeeSession(
+  employeeId: string,
+  sessionKey: string,
+  updates: { title?: string; session_metadata?: Record<string, any> },
+): Promise<UserSession> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/sessions/${encodeURIComponent(sessionKey)}`, {
+    method: 'PUT',
+    body: JSON.stringify(updates),
+  })
+}
+
+export async function archiveEmployeeSession(
+  employeeId: string,
+  sessionKey: string,
+): Promise<{ message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/sessions/${encodeURIComponent(sessionKey)}/archive`, {
+    method: 'POST',
+  })
+}
+
+export async function deleteEmployeeSession(
+  employeeId: string,
+  sessionKey: string,
+): Promise<{ message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/sessions/${encodeURIComponent(sessionKey)}`, {
+    method: 'DELETE',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Employee Memories
+// ---------------------------------------------------------------------------
+
+export interface EmployeeMemory {
+  id: string
+  employee_id: string
+  user_id: string
+  session_key: string | null
+  content: string
+  summary: string | null
+  embedding: number[] | null
+  embedding_model: string | null
+  memory_type: 'semantic' | 'episodic' | 'procedural'
+  importance_score: number | null
+  event_at: string | null
+  created_at: string
+}
+
+export async function listEmployeeMemories(
+  employeeId: string,
+  userId?: string,
+): Promise<{ memories: EmployeeMemory[] }> {
+  const params = userId ? `?user_id=${encodeURIComponent(userId)}` : ''
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/memories${params}`)
+}
+
+export async function createEmployeeMemory(
+  employeeId: string,
+  data: {
+    user_id: string
+    content: string
+    memory_type?: 'semantic' | 'episodic' | 'procedural'
+    importance_score?: number
+    session_key?: string
+  },
+): Promise<EmployeeMemory> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/memories`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
+}
+
+export async function getEmployeeMemory(
+  employeeId: string,
+  memoryId: string,
+): Promise<EmployeeMemory> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/memories/${encodeURIComponent(memoryId)}`)
+}
+
+export async function deleteEmployeeMemory(
+  employeeId: string,
+  memoryId: string,
+): Promise<{ message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/memories/${encodeURIComponent(memoryId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function searchEmployeeMemories(
+  employeeId: string,
+  query: string,
+  userId?: string,
+  limit?: number,
+): Promise<{ memories: EmployeeMemory[] }> {
+  const params = new URLSearchParams()
+  params.set('q', query)
+  if (userId) params.set('user_id', userId)
+  if (limit) params.set('limit', limit.toString())
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/memories/search?${params.toString()}`)
+}
+
+// ---------------------------------------------------------------------------
+// Employee Model Binding
+// ---------------------------------------------------------------------------
+
+export interface EmployeeModelConfig {
+  employee_id: string
+  provider_name: string | null
+  model_id: string | null
+  token_budget: number | null
+  created_at?: string
+  updated_at?: string
+}
+
+export async function getEmployeeModelConfig(employeeId: string): Promise<EmployeeModelConfig> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/model`)
+}
+
+export async function setEmployeeModelConfig(
+  employeeId: string,
+  config: {
+    provider_name: string
+    model_id: string
+    token_budget?: number
+  },
+): Promise<{ employee_id: string; message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/model`, {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  })
+}
+
+export async function deleteEmployeeModelConfig(employeeId: string): Promise<{ employee_id: string; message: string }> {
+  return fetchJSON(`/api/employees/${encodeURIComponent(employeeId)}/model`, {
+    method: 'DELETE',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Employee MCP Binding
+// ---------------------------------------------------------------------------
+
+export interface MCPServer {
+  id: string
+  name: string
+  type: 'http' | 'ws' | 'stdio'
+  endpoint?: string
+  description?: string
+  enabled?: boolean
+}
+
+export interface EmployeeMCPBinding {
+  id: string
+  employee_id: string
+  server_id: string
+  created_at?: string
+}
+
+export async function listMCPServers(): Promise<{ servers: MCPServer[] }> {
+  return fetchJSON('/api/mcp/servers')
+}
+
+export async function getEmployeeMCPServers(employeeId: string): Promise<{ servers: MCPServer[] }> {
+  return fetchJSON(`/api/mcp/employees/${encodeURIComponent(employeeId)}/servers`)
+}
+
+export async function getEmployeeMCPBindings(employeeId: string): Promise<{ bindings: EmployeeMCPBinding[] }> {
+  return fetchJSON(`/api/mcp/employees/${encodeURIComponent(employeeId)}/bindings`)
+}
+
+export async function bindEmployeeToMCP(
+  employeeId: string,
+  serverId: string,
+): Promise<{ id: string; message: string }> {
+  return fetchJSON(`/api/mcp/employees/${encodeURIComponent(employeeId)}/bindings`, {
+    method: 'POST',
+    body: JSON.stringify({ server_id: serverId }),
+  })
+}
+
+export async function unbindEmployeeFromMCP(
+  employeeId: string,
+  bindingId: string,
+): Promise<{ message: string }> {
+  return fetchJSON(`/api/mcp/employees/${encodeURIComponent(employeeId)}/bindings/${encodeURIComponent(bindingId)}`, {
+    method: 'DELETE',
+  })
+}

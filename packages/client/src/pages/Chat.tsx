@@ -1,0 +1,1513 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import {
+  Plus,
+  Send,
+  Loader2,
+  MessageSquare,
+  Bot,
+  User,
+  ChevronRight,
+  ChevronDown,
+  Paperclip,
+  X,
+  FileText,
+  Copy,
+  Check,
+  Trash2,
+  Pencil,
+  Clock,
+  Search,
+} from 'lucide-react'
+import MarkdownContent from '../components/MarkdownContent'
+import { useNotifications } from '../components/NotificationProvider'
+import {
+  getSession,
+  sendChatMessage,
+  listSlashCommands,
+  uploadFileToWorkspace,
+  getAccessToken,
+  listSessions,
+  deleteSession,
+  updateSessionTitle,
+  fetchJSON,
+  listEmployees,
+  connectChatSocket,
+} from '../lib/api'
+import type { SessionDetail, Session } from '../lib/api'
+import {
+  buildSlashCommandItems,
+  CATEGORY_LABELS,
+  filterSlashCommands,
+  getSlashQuery,
+  type SlashCommandItem,
+} from '../lib/slashCommands'
+import type { AIEmployee } from '../types/aistaff'
+
+interface EmployeeInfo {
+  id: string
+  name: string
+  emoji: string
+}
+
+const PRESET_EMPLOYEES: EmployeeInfo[] = [
+  { id: 'xiaoya', name: '小娅', emoji: '🤖' },
+  { id: 'xiaodong', name: '小东', emoji: '🛡️' },
+  { id: 'monica', name: 'Monica', emoji: '👩‍💼' },
+]
+
+interface PendingFile {
+  id: string
+  file: File
+  name: string
+  isImage: boolean
+  previewUrl?: string
+}
+
+interface ConversationItem {
+  id: string
+  source: string
+  model: string
+  title: string | null
+  started_at: number
+  ended_at: number | null
+  last_active: number
+  message_count: number
+  tool_call_count: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  reasoning_tokens: number
+  billing_provider: string | null
+  estimated_cost_usd: number
+  actual_cost_usd: number | null
+  cost_status: string
+  preview: string
+  is_active: boolean
+  thread_session_count: number
+  // Legacy compatibility fields (may not exist in actual response)
+  employee_id?: string
+  session_key?: string
+  message?: string
+  reply?: string
+  created_at?: string
+}
+
+interface ConversationsResult {
+  sessions: ConversationItem[]
+  total: number
+}
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/')
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function getAgentIdFromKey(key: string): string {
+  const parts = key.split(':')
+  if (parts.length >= 2 && parts[0] === 'agent') return parts[1]
+  return 'main'
+}
+
+function getUploadDir(agentId: string): string {
+  if (agentId === 'main') return 'workspace/uploads'
+  return `workspace-${agentId}/uploads`
+}
+
+function formatTime(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const now = new Date()
+  const isToday = d.toDateString() === now.toDateString()
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (isToday) return time
+  return `${d.getMonth() + 1}/${d.getDate()} ${time}`
+}
+
+async function loadSessionMessages(key: string): Promise<any[]> {
+  // All messages are stored in Hermes sessions, regardless of session type
+  try {
+    const detail = await getSession(key)
+    return detail.messages || []
+  } catch {
+    return []
+  }
+}
+
+export default function Chat() {
+  const { registerPendingSession, clearPendingSession } = useNotifications()
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  // Session list state
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [sessionsLoading, setSessionsLoading] = useState(true)
+  const [renamingSessionKey, setRenamingSessionKey] = useState<string | null>(null)
+  const [renameInput, setRenameInput] = useState('')
+
+  // Chat
+  const [messages, setMessages] = useState<SessionDetail['messages']>([])
+  const [chatLoading, setChatLoading] = useState(false)
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  const [displayedText, setDisplayedText] = useState('')
+  const targetTextRef = useRef('')
+  const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const setStreamingText = useCallback((text: string) => {
+    if (!text) {
+      targetTextRef.current = ''
+      setDisplayedText('')
+      if (typewriterTimerRef.current) {
+        clearInterval(typewriterTimerRef.current)
+        typewriterTimerRef.current = null
+      }
+      return
+    }
+    targetTextRef.current = text
+    if (!typewriterTimerRef.current) {
+      typewriterTimerRef.current = setInterval(() => {
+        setDisplayedText(prev => {
+          const target = targetTextRef.current
+          if (prev.length >= target.length) {
+            if (typewriterTimerRef.current) {
+              clearInterval(typewriterTimerRef.current)
+              typewriterTimerRef.current = null
+            }
+            return target
+          }
+          const charsToAdd = Math.min(3, target.length - prev.length)
+          return target.substring(0, prev.length + charsToAdd)
+        })
+      }, 20)
+    }
+  }, [])
+
+  // Files
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // New session
+  const [showNewSession, setShowNewSession] = useState(false)
+  const [sessionEmployees, setSessionEmployees] = useState<AIEmployee[]>([])
+  const [sessionEmployeesLoading, setSessionEmployeesLoading] = useState(false)
+  const [defaultEmployeeId, setDefaultEmployeeId] = useState('')
+  const [showAgentDropdown, setShowAgentDropdown] = useState(false)
+  const agentDropdownRef = useRef<HTMLDivElement>(null)
+  const [slashCommands, setSlashCommands] = useState<SlashCommandItem[]>(buildSlashCommandItems([]))
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0)
+
+  // AI Employee selection (for avatar map in session list)
+  const [employeeAvatarMap, setEmployeeAvatarMap] = useState<Record<string, { avatar: string; emoji: string; name: string }>>({})
+
+  // History view
+  const [conversations, setConversations] = useState<ConversationItem[]>([])
+  const [loadingHistory, setLoadingHistory] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [historyOffset, setHistoryOffset] = useState(0)
+  const [hasMoreHistory, setHasMoreHistory] = useState(true)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [employeeFilter, setEmployeeFilter] = useState<string>('')
+  const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState(false)
+  const employeeDropdownRef = useRef<HTMLDivElement>(null)
+  const historyListRef = useRef<HTMLDivElement>(null)
+  const [, setSearching] = useState(false)
+
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null)
+  const activeSessionKeyRef = useRef<string | null>(null)
+  const slashMenuRef = useRef<HTMLDivElement>(null)
+  const historyRequestIdRef = useRef(0)
+
+  const loadEmployees = useCallback(async () => {
+    try {
+      const result = await listEmployees()
+      // Build avatar map for session list
+      const avatarMap: Record<string, { avatar: string; emoji: string; name: string }> = {}
+      result.employees.forEach((emp: any) => {
+        avatarMap[emp.id] = {
+          avatar: emp.avatar || '/aistaff/default.png',
+          emoji: emp.emoji || '🤖',
+          name: emp.name,
+        }
+      })
+      setEmployeeAvatarMap(avatarMap)
+    } catch (err) {
+      console.error('Failed to load employees:', err)
+    }
+  }, [])
+
+  const scrollToBottom = useCallback(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [])
+
+  // Load sessions
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true)
+    try {
+      const result = await listSessions()
+      setSessions(result)
+    } catch {
+      setSessions([])
+    } finally {
+      setSessionsLoading(false)
+    }
+  }, [])
+
+  const loadEmployeesCatalog = useCallback(async () => {
+    try {
+      const result = await listEmployees()
+      // Transform API response to AIEmployee format (same as loadEmployees)
+      const employeeList = result.employees.map((emp: any) => ({
+        id: emp.id,
+        name: emp.name,
+        role: emp.role,
+        avatar: emp.avatar || '/aistaff/default.png',
+        emoji: emp.emoji || '🤖',
+        bio: emp.bio || '',
+        persona: {
+          description: emp.persona?.description || '',
+          personality: emp.persona?.personality || [],
+          tone: emp.persona?.tone || '',
+          expertise: emp.persona?.expertise || [],
+        },
+        status: 'active' as const,
+        isCore: emp.is_core || false,
+        capabilities: {
+          skills: [],
+          knowledgeBase: false,
+          channels: [],
+        },
+      }))
+      setSessionEmployees(employeeList)
+      if (employeeList.length > 0) {
+        setDefaultEmployeeId(employeeList[0].id)
+      }
+    } catch {
+      setSessionEmployees([])
+    }
+  }, [])
+
+  useEffect(() => {
+    scrollToBottom()
+  }, [messages, displayedText, scrollToBottom])
+
+  useEffect(() => {
+    loadEmployeesCatalog()
+    loadSessions()
+    loadEmployees()
+  }, [loadEmployeesCatalog, loadSessions, loadEmployees])
+
+  useEffect(() => {
+    if (!showAgentDropdown) return
+    const handler = (e: MouseEvent) => {
+      if (agentDropdownRef.current && !agentDropdownRef.current.contains(e.target as Node)) {
+        setShowAgentDropdown(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [showAgentDropdown])
+
+  useEffect(() => {
+    if (!employeeDropdownOpen) return
+    const handler = (e: MouseEvent) => {
+      if (employeeDropdownRef.current && !employeeDropdownRef.current.contains(e.target as Node)) {
+        setEmployeeDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [employeeDropdownOpen])
+
+  useEffect(() => {
+    let cancelled = false
+    const agentId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : undefined
+
+    const fetchSlashCommands = async () => {
+      try {
+        const result = await listSlashCommands(agentId)
+        if (!cancelled) {
+          const commands = buildSlashCommandItems(result.commands || [])
+          setSlashCommands(commands)
+        }
+      } catch (err) {
+        console.error('Failed to load slash commands:', err)
+        if (!cancelled) {
+          setSlashCommands([])
+        }
+      }
+    }
+
+    fetchSlashCommands()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    // Always load history on page load (for unified sidebar view)
+    // If employeeFilter is set (from startNewSession), use it; otherwise load all
+    fetchHistory(employeeFilter || undefined)
+  }, [employeeFilter])
+
+  useEffect(() => {
+    const sessionKey = searchParams.get('session')
+    if (sessionKey) {
+      loadSession(sessionKey)
+    } else if (!loadingHistory && conversations.length > 0) {
+      // Auto-select the most recent conversation if no session specified
+      const sorted = [...conversations].sort((a, b) => b.last_active - a.last_active)
+      if (sorted.length > 0) {
+        const mostRecent = sorted[0]
+        setSearchParams({ session: mostRecent.id })
+        loadSession(mostRecent.id)
+      }
+    }
+  }, [searchParams, loadingHistory])
+
+  // Infinite scroll for history
+  useEffect(() => {
+    const container = historyListRef.current
+    if (!container) return
+
+    const handleScroll = () => {
+      if (!loadingMore && hasMoreHistory && searchQuery.trim() === '') {
+        const { scrollTop, scrollHeight, clientHeight } = container
+        if (scrollTop + clientHeight >= scrollHeight - 50) {
+          fetchHistory(employeeFilter || undefined, true)
+        }
+      }
+    }
+
+    container.addEventListener('scroll', handleScroll)
+    return () => container.removeEventListener('scroll', handleScroll)
+  }, [loadingMore, hasMoreHistory, searchQuery, employeeFilter])
+
+  // History view functions
+  const fetchHistory = async (employeeId?: string, append = false) => {
+    const requestId = ++historyRequestIdRef.current
+    if (append) {
+      setLoadingMore(true)
+    } else {
+      setLoadingHistory(true)
+      setHistoryOffset(0)
+    }
+    try {
+      const offset = append ? historyOffset : 0
+      const params = new URLSearchParams()
+      if (employeeId) params.append('employee_id', employeeId)
+      params.append('limit', '20')
+      params.append('offset', String(offset))
+
+      const data = await fetchJSON<ConversationsResult>(`/api/hermes/sessions/conversations?${params}`)
+      // Ignore stale responses from outdated requests
+      if (requestId !== historyRequestIdRef.current) {
+        return
+      }
+      if (append) {
+        setConversations(prev => [...prev, ...data.sessions])
+        setHistoryOffset(prev => prev + data.sessions.length)
+      } else {
+        setConversations(data.sessions)
+        setHistoryOffset(data.sessions.length)
+        // Auto-select first conversation when not appending and employeeFilter is set
+        if (data.sessions.length > 0 && employeeFilter) {
+          const firstSession = data.sessions[0]
+          setSearchParams({ session: firstSession.id })
+          loadSession(firstSession.id)
+        }
+      }
+      setHasMoreHistory(data.sessions.length === 20)
+    } catch (err) {
+      console.error('Failed to fetch conversation history:', err)
+    } finally {
+      setLoadingHistory(false)
+      setLoadingMore(false)
+    }
+  }
+
+  const handleSearch = async () => {
+    const searchRequestId = ++historyRequestIdRef.current
+    if (!searchQuery.trim()) {
+      fetchHistory(employeeFilter || undefined)
+      return
+    }
+
+    setSearching(true)
+    try {
+      const params = new URLSearchParams({
+        query: searchQuery,
+        limit: '20',
+      })
+      if (employeeFilter) params.append('employee_id', employeeFilter)
+      const data = await fetchJSON<{ results: ConversationItem[] }>(
+        `/api/hermes/sessions/search?${params}`,
+        { method: 'GET' }
+      )
+      if (searchRequestId !== historyRequestIdRef.current) return
+      setConversations(data.results)
+    } catch (err) {
+      console.error('Search failed:', err)
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  const handleEmployeeFilterChange = (employeeId: string) => {
+    setEmployeeFilter(employeeId)
+    // Clear current session and conversations when changing filter
+    setSearchParams({})
+    setMessages([])
+    setConversations([])
+    activeSessionKeyRef.current = ''
+    setActiveSessionKey('')
+    fetchHistory(employeeId || undefined)
+  }
+
+  const handleContinueChat = (conversation: ConversationItem) => {
+    setSearchParams({ session: conversation.id })
+    loadSession(conversation.id)
+  }
+
+  const formatTimeRelative = (isoString: string) => {
+    const date = new Date(isoString)
+    const now = new Date()
+    const diff = now.getTime() - date.getTime()
+    const hours = diff / (1000 * 60 * 60)
+    const days = hours / 24
+
+    if (hours < 1) return '刚刚'
+    if (hours < 24) return `${Math.floor(hours)}小时前`
+    if (days < 7) return `${Math.floor(days)}天前`
+    return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
+  const getEmployeeInfo = (employeeId: string) => {
+    return PRESET_EMPLOYEES.find(e => e.id === employeeId) || { name: employeeId, emoji: '🤖' }
+  }
+
+  const loadSession = async (key: string) => {
+    activeSessionKeyRef.current = key
+    setActiveSessionKey(key)
+    setChatLoading(true)
+    setError('')
+    setPendingFiles([])
+
+    // Check if this is an AI employee session (format: "agent:{employeeId}:session-{timestamp}")
+    const isEmployeeSession = key.startsWith('agent:')
+
+    if (isEmployeeSession) {
+      // Messages are stored in Hermes sessions, not employee sessions API
+      try {
+        const detail = await getSession(key)
+        if (detail.messages && detail.messages.length > 0) {
+          setMessages(detail.messages)
+        }
+      } catch (err: any) {
+        console.error('Failed to load employee session:', err)
+      }
+    } else {
+      // Load from OpenClaw sessions API
+      try {
+        const detail = await getSession(key)
+        if (detail.messages && detail.messages.length > 0) {
+          setMessages(detail.messages)
+        }
+      } catch (err: any) {
+        setError(err?.message || '加载会话失败')
+      }
+    }
+
+    setChatLoading(false)
+  }
+
+  const handleNewSession = async () => {
+    setShowNewSession(true)
+    setSessionEmployeesLoading(true)
+    try {
+      await loadEmployeesCatalog()
+    } catch {
+      setSessionEmployees([])
+    } finally {
+      setSessionEmployeesLoading(false)
+    }
+  }
+
+  const startNewSession = (employeeId: string) => {
+    const key = `agent:${employeeId}:session-${Date.now()}`
+    activeSessionKeyRef.current = key
+    setMessages([])
+    setPendingFiles([])
+    setShowNewSession(false)
+    setError('')
+    setSearchParams({ session: key })
+    setConversations([])
+    setEmployeeFilter(employeeId)
+    fetchHistory(employeeId)
+    setTimeout(() => inputRef.current?.focus(), 100)
+    loadSessions()
+  }
+
+  const handleDeleteSession = async (key: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!confirm('确定要删除此会话吗？')) return
+    try {
+      await deleteSession(key)
+      loadSessions()
+      if (activeSessionKeyRef.current === key) {
+        setMessages([])
+        setSearchParams({})
+        activeSessionKeyRef.current = null
+        setActiveSessionKey(null)
+      }
+    } catch (err: any) {
+      alert(err?.message || '删除失败')
+    }
+  }
+
+  const handleStartRename = (session: Session, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setRenamingSessionKey(session.key)
+    setRenameInput(session.title || session.key.split(':').pop() || '')
+  }
+
+  const handleRenameSubmit = async (key: string) => {
+    try {
+      await updateSessionTitle(key, renameInput.trim())
+      setRenamingSessionKey(null)
+      loadSessions()
+    } catch (err: any) {
+      alert(err?.message || '重命名失败')
+    }
+  }
+
+  // File handling
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files) return
+    addFiles(Array.from(files))
+    e.target.value = ''
+  }
+
+  const addFiles = (files: File[]) => {
+    const newPending: PendingFile[] = files.map(file => {
+      const isImg = isImageFile(file)
+      const pf: PendingFile = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file,
+        name: file.name,
+        isImage: isImg,
+      }
+      if (isImg) {
+        pf.previewUrl = URL.createObjectURL(file)
+      }
+      return pf
+    })
+    setPendingFiles(prev => [...prev, ...newPending])
+  }
+
+  const removePendingFile = (id: string) => {
+    setPendingFiles(prev => {
+      const removed = prev.find(f => f.id === id)
+      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
+      return prev.filter(f => f.id !== id)
+    })
+  }
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    const imageFiles: File[] = []
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile()
+        if (file) imageFiles.push(file)
+      }
+    }
+    if (imageFiles.length > 0) {
+      addFiles(imageFiles)
+    }
+  }
+
+  const handleSend = async () => {
+    const text = input.trim()
+    if ((!text && pendingFiles.length === 0) || !activeSessionKey || sending) return
+
+    setSending(true)
+    setError('')
+
+    try {
+      const agentId = getAgentIdFromKey(activeSessionKey || activeSessionKeyRef.current!)
+      const uploadDir = getUploadDir(agentId)
+
+      const uploadedPaths: string[] = []
+      for (const pf of pendingFiles) {
+        const result = await uploadFileToWorkspace(pf.file, uploadDir, agentId)
+        uploadedPaths.push(result.path)
+      }
+
+      let finalMessage = text
+      if (uploadedPaths.length > 0) {
+        const fileRefs = uploadedPaths
+          .map(p => `[附件：~/.openclaw/${p}]`)
+          .join('\n')
+        finalMessage = finalMessage
+          ? `${finalMessage}\n\n${fileRefs}`
+          : fileRefs
+      }
+
+      const displayParts: string[] = []
+      if (text) displayParts.push(text)
+      if (uploadedPaths.length > 0) {
+        uploadedPaths.forEach(p => {
+          const name = p.split('/').pop() || p
+          displayParts.push(`📎 ${name}`)
+        })
+      }
+
+      const userMsg = {
+        role: 'user',
+        content: displayParts.join('\n'),
+        timestamp: new Date().toISOString(),
+      }
+      setMessages(prev => [...prev, userMsg])
+      setInput('')
+      pendingFiles.forEach(pf => {
+        if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl)
+      })
+      setPendingFiles([])
+
+      setStreamingText('')
+
+      // Check if this is an AI employee session
+      const sessionKey = activeSessionKey || activeSessionKeyRef.current
+      const isEmployeeSession = sessionKey?.startsWith('agent:') || false
+
+      const baselineAssistantCount = messages.filter(msg => msg.role === 'assistant').length
+      if (sessionKey) registerPendingSession(sessionKey, baselineAssistantCount)
+
+      if (isEmployeeSession && sessionKey) {
+        // For Hermes/Employee sessions, send via Socket.IO
+        await sendChatMessage(sessionKey, finalMessage)
+        // Messages will be updated via Socket.IO events
+      } else if (sessionKey) {
+        // For Hermes sessions, send via Socket.IO
+        await sendChatMessage(sessionKey, finalMessage)
+        // waitForResponse via Socket.IO events
+      }
+    } catch (err: any) {
+      const sessionKey = activeSessionKey || activeSessionKeyRef.current
+      if (sessionKey) clearPendingSession(sessionKey)
+      setError(err?.message || '发送失败')
+      setSending(false)
+    }
+  }
+
+  const sseCompletedRef = useRef(false)
+  const sseFinalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    const token = getAccessToken()
+    if (!token) return
+
+    const socket = connectChatSocket()
+    if (!socket) return
+
+    const handleRunStarted = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id === currentKey || !currentKey) {
+        setStreamingText('')
+        setSending(true)
+      }
+    }
+
+    const handleMessageDelta = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      if (data.delta?.content) {
+        const currentText = targetTextRef.current || ''
+        targetTextRef.current = currentText + data.delta.content
+        setStreamingText(targetTextRef.current)
+      }
+    }
+
+    const handleRunCompleted = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (!currentKey || data.session_id !== currentKey) return
+
+      if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+      sseFinalTimerRef.current = setTimeout(() => {
+        loadSessionMessages(currentKey).then((messages) => {
+          setMessages(messages)
+          setStreamingText('')
+          setSending(false)
+          sseCompletedRef.current = true
+        }).catch(() => {
+          setStreamingText('')
+          setSending(false)
+          sseCompletedRef.current = true
+        })
+      }, 1000)
+    }
+
+    const handleRunError = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+
+      if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+      setStreamingText('')
+      setSending(false)
+      sseCompletedRef.current = true
+      setError(data.error?.message || 'Chat error')
+    }
+
+    const handleRunQueued = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      setSending(true)
+    }
+
+    socket.on('run.started', handleRunStarted)
+    socket.on('message.delta', handleMessageDelta)
+    socket.on('run.completed', handleRunCompleted)
+    socket.on('run.error', handleRunError)
+    socket.on('run.queued', handleRunQueued)
+
+    return () => {
+      if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+      if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current)
+      socket.off('run.started', handleRunStarted)
+      socket.off('message.delta', handleMessageDelta)
+      socket.off('run.completed', handleRunCompleted)
+      socket.off('run.error', handleRunError)
+      socket.off('run.queued', handleRunQueued)
+    }
+  }, [])
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (showSlashMenu && filteredSlashCommands.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setSlashActiveIndex(prev => (prev + 1) % filteredSlashCommands.length)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setSlashActiveIndex(prev => (prev - 1 + filteredSlashCommands.length) % filteredSlashCommands.length)
+        return
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+        e.preventDefault()
+        applySlashCommand(filteredSlashCommands[slashActiveIndex] || filteredSlashCommands[0])
+        return
+      }
+    }
+    if (showSlashMenu && e.key === 'Escape') {
+      e.preventDefault()
+      setSlashActiveIndex(0)
+      return
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      handleSend()
+    }
+  }
+
+  const hasContent = input.trim() || pendingFiles.length > 0
+  const slashQuery = getSlashQuery(input)
+  const filteredSlashCommands = filterSlashCommands(slashCommands, slashQuery || '')
+  const showSlashMenu = Boolean(activeSessionKeyRef.current && slashQuery !== null)
+  const groupedSlashCommands = filteredSlashCommands.reduce<Record<string, SlashCommandItem[]>>((acc, command) => {
+    const key = command.category
+    if (!acc[key]) acc[key] = []
+    acc[key].push(command)
+    return acc
+  }, {})
+
+  useEffect(() => {
+    setSlashActiveIndex(0)
+  }, [slashQuery])
+
+  useEffect(() => {
+    if (!showSlashMenu || filteredSlashCommands.length === 0) return
+    if (slashActiveIndex >= filteredSlashCommands.length) {
+      setSlashActiveIndex(0)
+    }
+  }, [showSlashMenu, filteredSlashCommands, slashActiveIndex])
+
+  useEffect(() => {
+    if (!showSlashMenu) return
+    const activeButton = slashMenuRef.current?.querySelector<HTMLButtonElement>('[data-active="true"]')
+    activeButton?.scrollIntoView({ block: 'nearest' })
+  }, [showSlashMenu, slashActiveIndex])
+
+  const applySlashCommand = (command: SlashCommandItem) => {
+    setInput(`/${command.name} `)
+    setSlashActiveIndex(0)
+    setTimeout(() => {
+      inputRef.current?.focus()
+    }, 0)
+  }
+
+  return (
+    <div className="flex h-full gap-4 p-4">
+      {/* Left sidebar - Unified: New Chat + Search + History */}
+      <div className="w-64 bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight flex flex-col shrink-0 overflow-hidden shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]">
+        {/* Header - New Chat Button */}
+        <div className="p-3 border-b border-border-subtle">
+          <button
+            onClick={handleNewSession}
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary to-primary-dark text-white shadow-lg shadow-primary-shadow hover:shadow-xl hover:shadow-primary/25 py-2.5 text-sm font-semibold transition-all"
+          >
+            <Plus size={16} />
+            新建对话
+          </button>
+        </div>
+
+        {/* Search */}
+        <div className="p-3 border-b border-border-subtle">
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary" size={14} />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleSearch()}
+              placeholder="搜索对话..."
+              className="w-full pl-8 pr-3 py-2 bg-bg-tertiary border border-border-subtle rounded-xl text-xs text-text-primary outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+            />
+          </div>
+          {/* Custom Employee Filter Dropdown */}
+          <div ref={employeeDropdownRef} className="relative mt-2">
+            <button
+              type="button"
+              onClick={() => setEmployeeDropdownOpen(!employeeDropdownOpen)}
+              className="w-full flex items-center justify-between px-3 py-2 bg-glass backdrop-blur-sm border border-border-subtle rounded-xl text-xs text-text-primary outline-none focus:ring-2 focus:ring-primary/20 transition-all hover:border-border-medium"
+            >
+              <span className="flex items-center gap-2 truncate">
+                {employeeFilter && employeeAvatarMap[employeeFilter] ? (
+                  <>
+                    {employeeAvatarMap[employeeFilter].avatar ? (
+                      <img src={employeeAvatarMap[employeeFilter].avatar} alt={employeeAvatarMap[employeeFilter].name} className="h-5 w-5 rounded-full object-cover shrink-0" />
+                    ) : (
+                      <span className="text-sm">{employeeAvatarMap[employeeFilter].emoji}</span>
+                    )}
+                    <span className="truncate">{employeeAvatarMap[employeeFilter].name}</span>
+                  </>
+                ) : '全部员工'}
+              </span>
+              <ChevronDown
+                size={14}
+                className={`text-text-tertiary shrink-0 transition-transform duration-200 ${employeeDropdownOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {employeeDropdownOpen && (
+              <div className="absolute z-50 w-full mt-1.5 py-1.5 bg-glass backdrop-blur-xl border border-border-highlight rounded-xl shadow-lg animate-slide-down overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleEmployeeFilterChange('')
+                    setEmployeeDropdownOpen(false)
+                  }}
+                  className={`w-full flex items-center gap-2 px-3 py-2 text-xs text-left transition-all ${
+                    employeeFilter === ''
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-text-primary hover:bg-bg-tertiary'
+                  }`}
+                >
+                  {employeeFilter === '' && (
+                    <span className="w-1 h-4 rounded-full bg-primary shrink-0" />
+                  )}
+                  {employeeFilter !== '' && <span className="w-1" />}
+                  <span className="truncate">全部员工</span>
+                </button>
+                {Object.entries(employeeAvatarMap).map(([id, emp]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      handleEmployeeFilterChange(id)
+                      setEmployeeDropdownOpen(false)
+                    }}
+                    className={`w-full flex items-center gap-2 px-3 py-2 text-xs text-left transition-all ${
+                      employeeFilter === id
+                        ? 'bg-primary/10 text-primary'
+                        : 'text-text-primary hover:bg-bg-tertiary'
+                    }`}
+                  >
+                    {employeeFilter === id ? (
+                      <span className="w-1 h-4 rounded-full bg-primary shrink-0" />
+                    ) : (
+                      <span className="w-1" />
+                    )}
+                    {emp.avatar ? (
+                      <img src={emp.avatar} alt={emp.name} className="h-5 w-5 rounded-full object-cover shrink-0" />
+                    ) : (
+                      <span className="text-sm">{emp.emoji}</span>
+                    )}
+                    <span className="truncate">{emp.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Conversation / Session List */}
+        <div ref={historyListRef} className="flex-1 overflow-y-auto p-2">
+          {loadingHistory || sessionsLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 size={20} className="animate-spin text-primary" />
+            </div>
+          ) : (
+            <>
+              {/* Current Sessions - only show when no employee filter is active */}
+              {sessions.length > 0 && employeeFilter === '' && (
+                <div className="mb-4">
+                  <div className="flex items-center gap-2 mb-2 px-2">
+                    <Clock size={12} className="text-text-tertiary" />
+                    <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider">当前会话</span>
+                  </div>
+                  <div className="space-y-1">
+                    {sessions.map(session => {
+                      const isActive = activeSessionKey === session.key
+                      const isRenaming = renamingSessionKey === session.key
+
+                      return (
+                        <div
+                          key={session.key}
+                          className={`group relative rounded-xl transition-all ${
+                            isActive ? 'bg-primary/10 ring-1 ring-primary/20' : 'hover:bg-bg-tertiary'
+                          }`}
+                        >
+                          {isRenaming ? (
+                            <input
+                              type="text"
+                              value={renameInput}
+                              onChange={e => setRenameInput(e.target.value)}
+                              onBlur={() => handleRenameSubmit(session.key)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') handleRenameSubmit(session.key)
+                                if (e.key === 'Escape') setRenamingSessionKey(null)
+                              }}
+                              autoFocus
+                              className="w-full rounded-lg bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary outline-none ring-2 ring-primary/20"
+                            />
+                          ) : (
+                            <button
+                              onClick={() => {
+                                loadSession(session.key)
+                                setSearchParams({ session: session.key })
+                              }}
+                              className="w-full text-left p-2.5 pr-8"
+                            >
+                              {(() => {
+                                const employeeId = getAgentIdFromKey(session.key)
+                                const emp = employeeAvatarMap[employeeId]
+                                return (
+                                  <div className="flex items-center gap-2 mb-1">
+                                    {emp?.avatar ? (
+                                      <img
+                                        src={emp.avatar}
+                                        alt={emp.name}
+                                        className="h-5 w-5 rounded-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="text-xs">{emp?.emoji || '🤖'}</span>
+                                    )}
+                                  </div>
+                                )
+                              })()}
+                              <div className="text-xs font-medium text-text-primary truncate">
+                                {session.title || session.key.split(':').pop() || '未命名会话'}
+                              </div>
+                              <div className="flex items-center gap-2 mt-1">
+                                <span className="text-[10px] text-text-tertiary">
+                                  {formatTime(session.updated_at)}
+                                </span>
+                                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] text-primary font-medium">
+                                  {getAgentIdFromKey(session.key)}
+                                </span>
+                              </div>
+                            </button>
+                          )}
+
+                          {/* Actions */}
+                          <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button
+                              onClick={e => handleStartRename(session, e)}
+                              className="p-1 rounded hover:bg-bg-secondary text-text-tertiary hover:text-text-primary"
+                              title="重命名"
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              onClick={e => handleDeleteSession(session.key, e)}
+                              className="p-1 rounded hover:bg-error/10 text-text-tertiary hover:text-error"
+                              title="删除"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* History - grouped by time (exclude sessions already in current sessions) */}
+              {conversations.length > 0 && (
+                <div className="space-y-4">
+                  {(() => {
+                    // Deduplicate by session id first
+                    const seenKeys = new Set<string>()
+                    const uniqueConversations = conversations.filter(conv => {
+                      if (seenKeys.has(conv.id)) return false
+                      seenKeys.add(conv.id)
+                      return !sessions.some(s => s.key === conv.id)
+                    })
+                    // Group by time
+                    const grouped: Record<string, ConversationItem[]> = {}
+                    uniqueConversations.forEach(conv => {
+                      const date = new Date(conv.last_active * 1000)
+                      const now = new Date()
+                      const isToday = date.toDateString() === now.toDateString()
+                      const yesterday = new Date(now)
+                      yesterday.setDate(yesterday.getDate() - 1)
+                      const isYesterday = date.toDateString() === yesterday.toDateString()
+                      let group = '更早'
+                      if (isToday) group = '今天'
+                      else if (isYesterday) group = '昨天'
+                      if (!grouped[group]) grouped[group] = []
+                      grouped[group].push(conv)
+                    })
+                    return Object.entries(grouped).map(([group, convs]) => (
+                    <div key={group}>
+                      <div className="flex items-center gap-2 mb-2 px-2">
+                        <Clock size={12} className="text-text-tertiary" />
+                        <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider">{group}</span>
+                      </div>
+                      <div className="space-y-1">
+                        {convs.map(conv => {
+                          const empSource = conv.id || ''
+                          const empId = empSource.startsWith('agent:') ? empSource.split(':')[1] : empSource
+                          const emp = employeeAvatarMap[empId] || getEmployeeInfo(empId)
+                          const isActive = activeSessionKey === conv.id
+                          return (
+                            <button
+                              key={conv.id}
+                              onClick={() => handleContinueChat(conv)}
+                              className={`w-full text-left p-2 rounded-xl transition-all group ${
+                                isActive ? 'bg-primary/10 ring-1 ring-primary/20' : 'hover:bg-bg-tertiary'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 mb-1">
+                                {emp.avatar ? (
+                                  <img
+                                    src={emp.avatar}
+                                    alt={emp.name}
+                                    className="h-5 w-5 rounded-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="text-xs">{emp.emoji}</span>
+                                )}
+                                <span className="text-xs font-medium text-text-primary truncate">{emp.name}</span>
+                              </div>
+                              <div className="text-[10px] text-text-tertiary truncate">
+                                {conv.preview}
+                              </div>
+                              <div className="text-[9px] text-text-tertiary mt-1">
+                                {formatTimeRelative(String(conv.last_active * 1000))}
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))
+                  })()}
+
+                {/* Loading more indicator */}
+                {loadingMore && (
+                  <div className="flex items-center justify-center py-4">
+                    <Loader2 size={16} className="animate-spin text-primary" />
+                  </div>
+                )}
+              </div>
+              )}
+
+              {/* Empty state */}
+              {sessions.length === 0 && conversations.length === 0 && (
+                <div className="text-center py-8 text-xs text-text-tertiary">
+                  <MessageSquare size={24} className="mx-auto mb-2 opacity-30" />
+                  暂无对话记录
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Chat area - Glass style consistent with sidebar */}
+      <div className="flex-1 flex flex-col min-w-0 bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight overflow-hidden shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]">
+        {activeSessionKey ? (
+          <>
+            {/* Messages */}
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              {chatLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 size={24} className="animate-spin text-primary" />
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 text-text-tertiary">
+                  <MessageSquare size={40} className="mb-3 opacity-30" />
+                  <p className="text-sm">发送消息开始对话</p>
+                  <p className="text-xs mt-1 opacity-60">支持上传图片和文件附件</p>
+                </div>
+              ) : (
+                <div className="space-y-4 max-w-3xl mx-auto">
+                  {messages.map((msg, i) => {
+                    // Get employee info for avatar
+                    const employeeId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : null
+                    const emp = employeeId ? employeeAvatarMap[employeeId] : null
+
+                    return (
+                    <div
+                      key={i}
+                      className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`}
+                    >
+                      {msg.role !== 'user' && (
+                        emp?.avatar ? (
+                          <img
+                            src={emp.avatar}
+                            alt={emp.name}
+                            className="h-8 w-8 rounded-full object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                            {emp?.emoji || <Bot size={16} />}
+                          </div>
+                        )
+                      )}
+                      <div className="flex flex-col items-start max-w-[75%]">
+                        <div
+                          className={`rounded-2xl px-4 py-3 w-full ${
+                            msg.role === 'user'
+                              ? 'gradient-primary text-white shadow-lg shadow-primary-shadow'
+                              : 'bg-glass backdrop-blur-sm border border-border-highlight text-text-primary'
+                          }`}
+                        >
+                          {msg.role === 'user' ? (
+                            <div className="text-sm whitespace-pre-wrap break-words">{msg.content}</div>
+                          ) : (
+                            <MarkdownContent content={msg.content} />
+                          )}
+                          {msg.timestamp && (
+                            <div className={`text-[10px] mt-1 ${
+                              msg.role === 'user' ? 'text-white/60' : 'text-text-tertiary'
+                            }`}>
+                              {formatTime(msg.timestamp)}
+                            </div>
+                          )}
+                        </div>
+                        {msg.role !== 'user' && (
+                          <button
+                            onClick={() => {
+                              navigator.clipboard.writeText(msg.content)
+                              setCopiedIdx(i)
+                              setTimeout(() => setCopiedIdx(null), 2000)
+                            }}
+                            className="flex items-center gap-1 mt-1 px-2 py-0.5 text-[11px] text-text-tertiary hover:text-text-primary rounded transition-colors"
+                          >
+                            {copiedIdx === i ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制</>}
+                          </button>
+                        )}
+                      </div>
+                      {msg.role === 'user' && (
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                          <User size={16} />
+                        </div>
+                      )}
+                    </div>
+                  )})}
+                  {sending && (
+                    <div className="flex gap-3">
+                      {(() => {
+                        const employeeId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : null
+                        const emp = employeeId ? employeeAvatarMap[employeeId] : null
+                        return emp?.avatar ? (
+                          <img
+                            src={emp.avatar}
+                            alt={emp.name}
+                            className="h-8 w-8 rounded-full object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                            {emp?.emoji || <Bot size={16} />}
+                          </div>
+                        )
+                      })()}
+                      <div className="rounded-2xl px-4 py-3 bg-glass backdrop-blur-sm border border-border-highlight max-w-[75%]">
+                        {displayedText ? (
+                          <div className="text-text-primary">
+                            <MarkdownContent content={displayedText} />
+                            <span className="inline-block w-1.5 h-4 ml-0.5 bg-primary rounded-sm animate-pulse align-text-bottom" />
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-sm text-text-tertiary">
+                            <Loader2 size={14} className="animate-spin" />
+                            思考中...
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
+
+            {/* Error */}
+            {error && (
+              <div className="px-5 py-2">
+                <div className="rounded-xl bg-error-bg px-3 py-2.5 text-xs text-error max-w-3xl mx-auto border border-error/20">
+                  {error}
+                </div>
+              </div>
+            )}
+
+            {/* Pending files preview */}
+            {pendingFiles.length > 0 && (
+              <div className="px-5 pt-2 shrink-0">
+                <div className="max-w-3xl mx-auto flex flex-wrap gap-2">
+                  {pendingFiles.map(pf => (
+                    <div
+                      key={pf.id}
+                      className="relative group rounded-xl bg-glass backdrop-blur-sm border border-border-highlight overflow-hidden shadow-sm"
+                    >
+                      {pf.isImage && pf.previewUrl ? (
+                        <div className="relative">
+                          <img
+                            src={pf.previewUrl}
+                            alt={pf.name}
+                            className="h-16 w-16 object-cover"
+                          />
+                          <div className="absolute bottom-0 left-0 right-0 bg-black/50 px-1 py-0.5">
+                            <div className="text-[9px] text-white truncate">{pf.name}</div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="h-16 w-auto flex items-center gap-2 px-3">
+                          <FileText size={16} className="text-primary shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs text-text-primary truncate max-w-[120px]">{pf.name}</div>
+                            <div className="text-[10px] text-text-tertiary">{formatFileSize(pf.file.size)}</div>
+                          </div>
+                        </div>
+                      )}
+                      <button
+                        onClick={() => removePendingFile(pf.id)}
+                        className="absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Input */}
+            <div className="px-5 py-4 bg-glass backdrop-blur-sm border-t border-border-subtle">
+              <div className="max-w-3xl mx-auto flex items-center gap-3">
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={sending}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-glass backdrop-blur-sm border border-border-highlight text-text-tertiary hover:text-primary hover:bg-primary/10 transition-all disabled:opacity-50"
+                  title="上传附件（图片/文件）"
+                >
+                  <Paperclip size={18} />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  onChange={handleFileSelect}
+                  className="hidden"
+                />
+                <div className="relative flex-1">
+                  {showSlashMenu && (
+                    <div
+                      ref={slashMenuRef}
+                      className="absolute bottom-full left-0 right-0 mb-2 max-h-72 overflow-y-auto rounded-2xl bg-glass backdrop-blur-xl border border-border-highlight shadow-2xl z-50"
+                    >
+                      {filteredSlashCommands.length === 0 ? (
+                        <div className="px-4 py-3 text-sm text-text-tertiary">
+                          没有匹配的斜杠命令
+                        </div>
+                      ) : (
+                        Object.entries(groupedSlashCommands).map(([category, commands]) => (
+                          <div key={category} className="pb-2">
+                            <div className="px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-tertiary">
+                              {CATEGORY_LABELS[category as keyof typeof CATEGORY_LABELS]}
+                            </div>
+                            <div className="pb-2">
+                              {commands.map(command => {
+                                const index = filteredSlashCommands.findIndex(item => item.name === command.name)
+                                const isActive = index === slashActiveIndex
+                                return (
+                                  <button
+                                    key={`${command.source}-${command.name}`}
+                                    type="button"
+                                    data-active={isActive ? 'true' : 'false'}
+                                    onMouseEnter={() => setSlashActiveIndex(index)}
+                                    onClick={() => applySlashCommand(command)}
+                                    className={`flex w-full items-start gap-3 px-4 py-2.5 text-left transition-all ${
+                                      isActive ? 'bg-primary-light' : 'hover:bg-bg-tertiary'
+                                    }`}
+                                  >
+                                    <div className={`mt-0.5 rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                        command.source === 'skill'
+                                          ? 'bg-primary/10 text-primary'
+                                          : 'bg-primary/10 text-primary'
+                                    }`}>
+                                      /
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-2">
+                                        <span className={`text-sm font-medium ${isActive ? 'text-primary' : 'text-text-primary'}`}>
+                                          /{command.name}
+                                        </span>
+                                        {command.argsHint && (
+                                          <span className="truncate text-xs text-text-tertiary">
+                                            {command.argsHint}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="mt-0.5 text-xs text-text-tertiary">
+                                        {command.description}
+                                      </div>
+                                    </div>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                  <textarea
+                    ref={inputRef}
+                    value={input}
+                    onChange={e => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    onPaste={handlePaste}
+                    placeholder={pendingFiles.length > 0 ? '添加说明（可选）...' : '输入消息，可粘贴图片，输入 / 可选命令...'}
+                    rows={1}
+                    className="w-full rounded-xl bg-glass backdrop-blur-sm border border-border-highlight px-4 py-2 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none max-h-32"
+                    style={{ height: '44px' }}
+                    disabled={sending}
+                  />
+                </div>
+                <button
+                  onClick={handleSend}
+                  disabled={!hasContent || sending}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl gradient-primary text-white shadow-lg shadow-primary-shadow hover:shadow-xl hover:shadow-primary/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 flex flex-col overflow-hidden">
+            {/* Empty state - select a session from the left */}
+            <div className="flex-1 flex items-center justify-center">
+              <div className="text-center">
+                <MessageSquare size={48} className="mx-auto text-text-tertiary mb-4 opacity-30" />
+                <p className="text-text-secondary">从左侧选择会话或开始新对话</p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* New session modal */}
+      {showNewSession && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg-primary/60 backdrop-blur-sm">
+          <div className="rounded-2xl bg-glass backdrop-blur-xl border border-border-highlight max-w-md w-full mx-4 shadow-2xl animate-slide-up shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-border-subtle">
+              <h3 className="text-base font-semibold text-text-primary">选择 AI 员工</h3>
+              <button
+                onClick={() => setShowNewSession(false)}
+                className="text-text-tertiary hover:text-text-primary transition-colors text-lg"
+              >
+                ×
+              </button>
+            </div>
+            <div className="px-5 py-4">
+              {sessionEmployeesLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 size={24} className="animate-spin text-primary" />
+                </div>
+              ) : sessionEmployees.length === 0 ? (
+                <div className="text-center py-8 text-sm text-text-tertiary">
+                  暂无可用 AI 员工
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-80 overflow-y-auto">
+                  {sessionEmployees.map(employee => (
+                    <button
+                      key={employee.id}
+                      onClick={() => startNewSession(employee.id)}
+                      className="w-full flex items-center gap-3 rounded-xl p-3 text-left hover:bg-primary/5 transition-all group"
+                    >
+                      {employee.avatar ? (
+                        <img
+                          src={employee.avatar}
+                          alt={employee.name}
+                          className="h-10 w-10 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-lg">
+                          {employee.emoji || '🤖'}
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-text-primary truncate">
+                            {employee.name}
+                          </span>
+                          {employee.id === defaultEmployeeId && (
+                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary font-medium shrink-0">
+                              默认
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-text-tertiary truncate mt-0.5">
+                          {employee.role}
+                        </div>
+                      </div>
+                      <ChevronRight size={14} className="text-text-tertiary opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
