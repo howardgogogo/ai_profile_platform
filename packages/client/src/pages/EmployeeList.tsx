@@ -263,7 +263,7 @@ export default function EmployeeList() {
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
           <div className="rounded-2xl bg-bg-secondary border border-border-medium p-6 shadow-2xl max-w-sm w-full mx-4">
-            <h3 className="text-base font-semibold text-text-primary mb-2">确认删除</h3>
+            <h3 className="text-base font-semibold text-text-primary mb-2">提示</h3>
             <p className="text-sm text-text-tertiary mb-4">
               删除后，该员工的所有配置、对话记录和定时任务将被永久删除，且无法恢复，确定要删除吗？
             </p>
@@ -277,7 +277,7 @@ export default function EmployeeList() {
               <button
                 onClick={() => handleDeleteEmployee(deleteTarget)}
                 disabled={deleting}
-                className="flex-1 rounded-xl gradient-red px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                className="flex-1 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {deleting && <Loader2 size={14} className="animate-spin" />}
                 删除
