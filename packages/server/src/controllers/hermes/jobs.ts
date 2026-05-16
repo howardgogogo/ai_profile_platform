@@ -127,8 +127,8 @@ export async function run(ctx: Context) {
 export async function toggle(ctx: Context) {
   const { enabled } = ctx.request.body as { enabled?: boolean }
   if (enabled) {
-    await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/resume`)
+    await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/resume`, 'POST')
   } else {
-    await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/pause`)
+    await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/pause`, 'POST')
   }
 }
