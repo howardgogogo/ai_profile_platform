@@ -36,7 +36,7 @@ export default function CronJobs() {
     setTogglingId(job.id)
     try {
       const updated = await toggleCronJob(job.id, !job.enabled)
-      setJobs(prev => prev.map(j => j.id === job.id ? updated : j))
+      setJobs(prev => prev.map(j => j.id === job.id ? { ...j, ...updated } : j))
     } catch (err: any) {
       setError(err?.message || '切换状态失败')
     } finally {

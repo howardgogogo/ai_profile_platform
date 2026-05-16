@@ -684,13 +684,15 @@ export async function deleteCronJob(jobId: string): Promise<void> {
 }
 
 export async function toggleCronJob(jobId: string, enabled: boolean): Promise<CronJob> {
-  return fetchJSON<CronJob>(
+  const data = await fetchJSON<any>(
     `/api/hermes/cron/jobs/${encodeURIComponent(jobId)}/toggle`,
     {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     },
   )
+  if (data && data.id) return data as CronJob
+  return { id: jobId, enabled } as unknown as CronJob
 }
 
 export async function runCronJob(jobId: string): Promise<void> {
