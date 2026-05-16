@@ -123,3 +123,12 @@ export async function resume(ctx: Context) {
 export async function run(ctx: Context) {
   await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/run`)
 }
+
+export async function toggle(ctx: Context) {
+  const { enabled } = ctx.request.body as { enabled?: boolean }
+  if (enabled) {
+    await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/resume`)
+  } else {
+    await proxyRequest(ctx, `/api/jobs/${ctx.params.id}/pause`)
+  }
+}

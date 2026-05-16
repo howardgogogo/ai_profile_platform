@@ -656,7 +656,9 @@ export interface CronJob {
 
 export async function listCronJobs(includeDisabled = true): Promise<CronJob[]> {
   const params = includeDisabled ? '?include_disabled=true' : ''
-  return fetchJSON<CronJob[]>(`/api/hermes/cron/jobs${params}`)
+  const data = await fetchJSON<CronJob[] | { jobs: CronJob[] }>(`/api/hermes/cron/jobs${params}`)
+  if (Array.isArray(data)) return data
+  return data.jobs || []
 }
 
 export async function createCronJob(params: {
