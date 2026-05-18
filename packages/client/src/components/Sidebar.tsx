@@ -271,46 +271,24 @@ export default function Sidebar({ collapsed = false }: SidebarProps) {
               >
                 {!sidebarCollapsed && (
                   <>
-                    <button
-                      onClick={() => { handleHistoryClick(); setMenuOpen(false) }}
-                      className="flex items-center gap-2.5 px-4 py-2.5 mx-1.5 text-sm text-text-secondary hover:bg-bg-tertiary hover:text-primary rounded-lg transition-all w-full"
-                    >
-                      <MessageSquare size={15} />
-                      对话历史
-                    </button>
                     <NavLink
-                      to="/user/tasks"
+                      to="/profile"
                       onClick={() => setMenuOpen(false)}
                       className="flex items-center gap-2.5 px-4 py-2.5 mx-1.5 text-sm text-text-secondary hover:bg-bg-tertiary hover:text-primary rounded-lg transition-all"
                     >
-                      <Clock size={15} />
-                      我的任务
-                    </NavLink>
-                    <NavLink
-                      to="/settings"
-                      onClick={() => setMenuOpen(false)}
-                      className="flex items-center gap-2.5 px-4 py-2.5 mx-1.5 text-sm text-text-secondary hover:bg-bg-tertiary hover:text-primary rounded-lg transition-all"
-                    >
-                      <Settings size={15} />
-                      系统设置
+                      <User size={15} />
+                      用户中心
                     </NavLink>
                     <div className="my-1.5 border-t border-border-subtle mx-3" />
+                    <button
+                      onClick={() => logout()}
+                      className="flex w-full items-center gap-2.5 px-4 py-2.5 mx-1.5 text-sm text-error hover:bg-error-bg rounded-lg transition-all"
+                    >
+                      <LogOut size={15} />
+                      退出登录
+                    </button>
                   </>
                 )}
-                <button
-                  onClick={openPwdModal}
-                  className="flex w-full items-center gap-2.5 px-4 py-2.5 mx-1.5 text-sm text-text-secondary hover:bg-bg-tertiary hover:text-primary rounded-lg transition-all"
-                >
-                  <KeyRound size={15} />
-                  修改密码
-                </button>
-                <button
-                  onClick={() => logout()}
-                  className="flex w-full items-center gap-2.5 px-4 py-2.5 mx-1.5 text-sm text-error hover:bg-error-bg rounded-lg transition-all"
-                >
-                  <LogOut size={15} />
-                  退出登录
-                </button>
               </div>
             )}
           </div>
