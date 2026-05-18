@@ -159,11 +159,6 @@ mcpRoutes.get('/api/hermes/profiles/:name/knowledge', ctx => {
   ctx.body = { files: [] }
 })
 
-// Models list (separate from models/config)
-mcpRoutes.get('/api/hermes/models', ctx => {
-  ctx.body = { models: [] }
-})
-
 // Models config at correct path (frontend uses /api/hermes/models/config, backend has /api/hermes/config/models)
 mcpRoutes.get('/api/hermes/models/config', ctx => {
   ctx.body = { models: [], providers: {}, default_model: '' }

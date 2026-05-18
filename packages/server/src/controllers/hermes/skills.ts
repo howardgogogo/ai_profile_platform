@@ -233,6 +233,16 @@ export async function list(ctx: any) {
     }
     archived.sort((a: any, b: any) => a.name.localeCompare(b.name))
 
+    // Transform: enabled → disabled (inverted boolean for frontend compatibility)
+    const transformSkill = (skill: any) => {
+      const { enabled, ...rest } = skill
+      return { ...rest, disabled: enabled === false ? true : undefined }
+    }
+    for (const cat of categories) {
+      cat.skills = cat.skills.map(transformSkill)
+    }
+    for (const s of archived) { transformSkill(s) }
+
     ctx.body = { categories, archived }
   } catch (err: any) {
     ctx.status = 500
@@ -356,5 +366,38 @@ export async function pin_(ctx: any) {
   } catch (err: any) {
     ctx.status = 500
     ctx.body = { error: err.message }
+  }
+}
+
+function transformSkill(skill: any): any {
+  const { enabled, ...rest } = skill
+  return { ...rest, disabled: enabled === false ? true : undefined }
+}
+
+function transformSkillsResponse(data: any): any {
+  const categories = (data.categories || []).map((cat: any) => ({
+    ...cat,
+    skills: (cat.skills || []).map(transformSkill),
+  }))
+  const archived = (data.archived || []).map(transformSkill)
+  return { categories, archived }
+}
+
+export async function listUpstream(ctx: any) {
+  const { config } = await import('../../config')
+  const { getGatewayManagerInstance } = await import('../../services/gateway-bootstrap')
+
+  const mgr = getGatewayManagerInstance()
+  const upstream = mgr?.getUpstream() || config.upstream
+  const token = ctx.query.token
+
+  const url = `${upstream}/api/hermes/skills${token ? `?token=${token}` : ''}`
+  try {
+    const res = await fetch(url)
+    const data = await res.json() as any
+    ctx.body = transformSkillsResponse(data)
+  } catch (err: any) {
+    ctx.status = 502
+    ctx.body = { error: `Failed to fetch skills from upstream: ${err.message}` }
   }
 }
