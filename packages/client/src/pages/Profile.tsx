@@ -8,6 +8,14 @@ export default function Profile() {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [form, setForm] = useState({
+    name: '',
+    email: '',
+    organization: '',
+    department: '',
+    position: '',
+    phone: '',
+  })
 
   useEffect(() => {
     loadUser()
@@ -47,7 +55,95 @@ export default function Profile() {
         </div>
 
         {/* Card */}
-        <div className="flex-1 w-full rounded-2xl bg-glass backdrop-blur-xl border border-border-highlight shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]" />
+        <div className="flex-1 w-full rounded-2xl bg-glass backdrop-blur-xl border border-border-highlight shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] p-8">
+          <h1 className="text-2xl font-bold bg-gradient-to-r from-orange-500 to-amber-500 bg-clip-text text-transparent">用户中心</h1>
+          <p className="text-base text-text-secondary mt-1">请确认个人信息</p>
+
+          <form className="mt-8 space-y-6">
+            {/* Row 1: 姓名 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">姓名</span>
+              <input
+                type="text"
+                placeholder="请输入姓名"
+                value={form.name}
+                onChange={e => setForm({ ...form, name: e.target.value })}
+                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            {/* Row 2: 邮箱 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">邮箱</span>
+              <input
+                type="text"
+                placeholder="请输入邮箱"
+                value={form.email}
+                onChange={e => setForm({ ...form, email: e.target.value })}
+                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            {/* Row 3: 机构 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">机构</span>
+              <input
+                type="text"
+                placeholder="请输入机构"
+                value={form.organization}
+                onChange={e => setForm({ ...form, organization: e.target.value })}
+                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            {/* Row 4: 部门 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">部门</span>
+              <input
+                type="text"
+                placeholder="请输入部门"
+                value={form.department}
+                onChange={e => setForm({ ...form, department: e.target.value })}
+                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            {/* Row 5: 职务 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">职务</span>
+              <input
+                type="text"
+                placeholder="请输入职务"
+                value={form.position}
+                onChange={e => setForm({ ...form, position: e.target.value })}
+                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            {/* Row 6: 办公电话 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">办公电话</span>
+              <input
+                type="text"
+                placeholder="请输入办公电话"
+                value={form.phone}
+                onChange={e => setForm({ ...form, phone: e.target.value })}
+                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {/* Buttons */}
+            <div className="flex justify-end gap-3 pt-4">
+              <button
+                type="button"
+                className="px-6 py-2.5 rounded-xl border border-border-subtle text-sm font-medium text-text-secondary hover:text-text-primary transition-all"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="px-6 py-2.5 rounded-xl text-sm font-semibold text-white shadow-md gradient-primary hover:shadow-lg transition-all"
+              >
+                保存
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   )
