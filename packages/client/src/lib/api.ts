@@ -552,15 +552,15 @@ export async function listSkills(): Promise<Skill[]> {
 }
 
 export async function deleteSkill(name: string): Promise<void> {
-  await fetchJSON(`/api/skills/${encodeURIComponent(name)}`, {
+  await fetchJSON(`/api/hermes/skills/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   })
 }
 
 export async function toggleSkill(name: string, enabled: boolean): Promise<void> {
-  await fetchJSON(`/api/skills/${encodeURIComponent(name)}/toggle`, {
+  await fetchJSON('/api/hermes/skills/toggle', {
     method: 'PUT',
-    body: JSON.stringify({ enabled }),
+    body: JSON.stringify({ name, enabled }),
   })
 }
 
@@ -585,7 +585,7 @@ export async function uploadSkillZip(file: File): Promise<Skill> {
 }
 
 export function downloadSkillUrl(name: string): string {
-  return `${API_URL}/api/skills/${encodeURIComponent(name)}/download`
+  return `${API_URL}/api/hermes/skills/${encodeURIComponent(name)}/download`
 }
 
 export async function getStatus(): Promise<Record<string, unknown>> {
@@ -654,11 +654,32 @@ export interface CronJob {
   created_at_ms: number
 }
 
+function normalizeCronJob(j: any): CronJob {
+  return {
+    id: j.id || j.job_id || '',
+    name: j.name || '',
+    enabled: j.enabled ?? true,
+    schedule_kind: j.schedule?.kind || '',
+    schedule_display: j.schedule_display || j.schedule?.display || '',
+    schedule_expr: j.schedule?.expr || null,
+    schedule_every_ms: j.schedule?.minutes ? j.schedule.minutes * 60000 : null,
+    message: j.message || j.prompt || '',
+    deliver: !!j.deliver && j.deliver !== 'local',
+    channel: j.deliver && j.deliver !== 'local' ? j.deliver : null,
+    to: j.origin?.chat_id || null,
+    next_run_at_ms: j.next_run_at ? new Date(j.next_run_at).getTime() : null,
+    last_run_at_ms: j.last_run_at ? new Date(j.last_run_at).getTime() : null,
+    last_status: j.last_status || null,
+    last_error: j.last_error || j.last_delivery_error || null,
+    created_at_ms: j.created_at ? new Date(j.created_at).getTime() : 0,
+  }
+}
+
 export async function listCronJobs(includeDisabled = true): Promise<CronJob[]> {
   const params = includeDisabled ? '?include_disabled=true' : ''
-  const data = await fetchJSON<CronJob[] | { jobs: CronJob[] }>(`/api/hermes/cron/jobs${params}`)
-  if (Array.isArray(data)) return data
-  return data.jobs || []
+  const data = await fetchJSON<any>(`/api/hermes/cron/jobs${params}`)
+  const jobs: any[] = Array.isArray(data) ? data : (data.jobs || [])
+  return jobs.map(normalizeCronJob)
 }
 
 export async function createCronJob(params: {
@@ -671,10 +692,12 @@ export async function createCronJob(params: {
   channel?: string
   to?: string
 }): Promise<CronJob> {
-  return fetchJSON<CronJob>('/api/hermes/cron/jobs', {
+  const data = await fetchJSON<any>('/api/hermes/cron/jobs', {
     method: 'POST',
     body: JSON.stringify(params),
   })
+  const job = data.job || data
+  return normalizeCronJob(job)
 }
 
 export async function deleteCronJob(jobId: string): Promise<void> {

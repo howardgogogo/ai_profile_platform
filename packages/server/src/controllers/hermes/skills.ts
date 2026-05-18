@@ -1,6 +1,7 @@
-import { readdir, readFile } from 'fs/promises'
+import { readdir, readFile, stat } from 'fs/promises'
 import { join, resolve } from 'path'
 import { createHash } from 'crypto'
+import { execSync } from 'child_process'
 import {
   readConfigYaml, writeConfigYaml,
   safeReadFile, extractDescription, listFilesRecursive, getHermesDir,
@@ -272,6 +273,47 @@ export async function listFiles(ctx: any) {
     const allFiles = await listFilesRecursive(skillDir, '')
     const files = allFiles.filter(f => f.path !== 'SKILL.md')
     ctx.body = { files }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: err.message }
+  }
+}
+
+export async function download(ctx: any) {
+  const { name } = ctx.params
+  const hd = getHermesDir()
+  const skillsDir = join(hd, 'skills')
+
+  // Try to find the skill directory (could be flat or nested under a category)
+  let skillDir = join(skillsDir, name)
+  try {
+    await stat(skillDir)
+  } catch {
+    // Search in category subdirectories
+    const entries = await readdir(skillsDir, { withFileTypes: true })
+    let found = false
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+      const nested = join(skillsDir, entry.name, name)
+      try {
+        await stat(nested)
+        skillDir = nested
+        found = true
+        break
+      } catch { /* continue */ }
+    }
+    if (!found) {
+      ctx.status = 404
+      ctx.body = { error: 'Skill not found' }
+      return
+    }
+  }
+
+  try {
+    const zipBuffer = execSync(`cd "${skillDir}" && zip -r - .`, { maxBuffer: 50 * 1024 * 1024 })
+    ctx.set('Content-Type', 'application/zip')
+    ctx.set('Content-Disposition', `attachment; filename="${name}.zip"`)
+    ctx.body = zipBuffer
   } catch (err: any) {
     ctx.status = 500
     ctx.body = { error: err.message }
