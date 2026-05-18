@@ -7,7 +7,7 @@ export function getListenHost(env: Record<string, string | undefined> = process.
 }
 
 export const config = {
-  port: parseInt(process.env.PORT || '8648', 10),
+  port: parseInt(process.env.PORT || '9000', 10),
   // Leave host undefined by default so Node binds to IPv6 when available,
   // falling back to IPv4 on systems without IPv6 support.
   host: getListenHost() ?? '0.0.0.0',
