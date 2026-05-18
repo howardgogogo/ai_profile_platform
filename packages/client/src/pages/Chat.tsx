@@ -43,6 +43,7 @@ import {
   type SlashCommandItem,
 } from '../lib/slashCommands'
 import type { AIEmployee } from '../types/aistaff'
+import ConfirmModal from '../components/ConfirmModal'
 
 interface EmployeeInfo {
   id: string
@@ -220,6 +221,8 @@ export default function Chat() {
   const historyListRef = useRef<HTMLDivElement>(null)
   const [, setSearching] = useState(false)
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<string | null>(null)
+  const [deletingSession, setDeletingSession] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -562,11 +565,16 @@ export default function Chat() {
 
   const handleDeleteSession = async (key: string, e: React.MouseEvent) => {
     e.stopPropagation()
-    if (!confirm('确定要删除此会话吗？')) return
+    setDeleteSessionTarget(key)
+  }
+
+  const confirmDeleteSession = async () => {
+    if (!deleteSessionTarget) return
+    setDeletingSession(true)
     try {
-      await deleteSession(key)
+      await deleteSession(deleteSessionTarget)
       loadSessions()
-      if (activeSessionKeyRef.current === key) {
+      if (activeSessionKeyRef.current === deleteSessionTarget) {
         setMessages([])
         setSearchParams({})
         activeSessionKeyRef.current = null
@@ -574,6 +582,9 @@ export default function Chat() {
       }
     } catch (err: any) {
       alert(err?.message || '删除失败')
+    } finally {
+      setDeletingSession(false)
+      setDeleteSessionTarget(null)
     }
   }
 
@@ -1057,13 +1068,6 @@ export default function Chat() {
                           {/* Actions */}
                           <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                             <button
-                              onClick={e => handleStartRename(session, e)}
-                              className="p-1 rounded hover:bg-bg-secondary text-text-tertiary hover:text-text-primary"
-                              title="重命名"
-                            >
-                              <Pencil size={12} />
-                            </button>
-                            <button
                               onClick={e => handleDeleteSession(session.key, e)}
                               className="p-1 rounded hover:bg-error/10 text-text-tertiary hover:text-error"
                               title="删除"
@@ -1523,6 +1527,17 @@ export default function Chat() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={!!deleteSessionTarget}
+        title="提示"
+        message="确定删除该条对话记录吗？此操作不可撤销。"
+        confirmLabel="确认删除"
+        variant="warning"
+        loading={deletingSession}
+        onConfirm={confirmDeleteSession}
+        onCancel={() => setDeleteSessionTarget(null)}
+      />
     </div>
   )
 }
