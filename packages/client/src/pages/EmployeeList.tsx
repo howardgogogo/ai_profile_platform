@@ -265,7 +265,7 @@ export default function EmployeeList() {
         open={!!deleteTarget}
         title="提示"
         message="删除后，该员工的所有配置、对话记录和定时任务将被永久删除，且无法恢复，确定要删除吗？"
-        confirmLabel="删除"
+        confirmLabel="确认删除"
         variant="warning"
         loading={deleting}
         onConfirm={() => handleDeleteEmployee(deleteTarget!)}
