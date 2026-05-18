@@ -27,6 +27,7 @@ import EmployeeKnowledge from './pages/EmployeeKnowledge'
 import MCPServers from './pages/MCPServers'
 import Profile from './pages/Profile'
 import { isLoggedIn } from './lib/api'
+import { ToastProvider } from './components/ToastProvider'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   if (!isLoggedIn()) return <Navigate to="/login" replace />
@@ -48,6 +49,7 @@ function AdminEmployeesRedirect() {
 
 export default function App() {
   return (
+    <ToastProvider>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<RequireAuth><Layout /></RequireAuth>}>
@@ -83,5 +85,6 @@ export default function App() {
         <Route path="profile" element={<Profile />} />
       </Route>
     </Routes>
+    </ToastProvider>
   )
 }
