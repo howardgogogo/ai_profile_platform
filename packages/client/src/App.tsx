@@ -25,6 +25,7 @@ import EmployeeForm from './pages/EmployeeForm'
 import EmployeeSkills from './pages/EmployeeSkills'
 import EmployeeKnowledge from './pages/EmployeeKnowledge'
 import MCPServers from './pages/MCPServers'
+import Profile from './pages/Profile'
 import { isLoggedIn } from './lib/api'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -79,6 +80,7 @@ export default function App() {
         <Route path="design" element={<DesignSystem />} />
         <Route path="channels" element={<Channels />} />
         <Route path="mcp" element={<MCPServers />} />
+        <Route path="profile" element={<Profile />} />
       </Route>
     </Routes>
   )
