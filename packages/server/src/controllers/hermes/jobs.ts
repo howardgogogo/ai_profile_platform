@@ -100,7 +100,29 @@ export async function get(ctx: Context) {
   await proxyRequest(ctx, `/api/jobs/${ctx.params.id}`)
 }
 
+function formatDuration(seconds: number): string {
+  if (seconds >= 86400 && seconds % 86400 === 0) return `${seconds / 86400}d`
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600}h`
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`
+  return `${seconds}s`
+}
+
 export async function create(ctx: Context) {
+  const body = ctx.request.body as Record<string, any>
+  const transformed: Record<string, any> = { ...body }
+
+  if (body.every_seconds && !body.schedule) {
+    transformed.schedule = `every ${formatDuration(Number(body.every_seconds))}`
+    delete transformed.every_seconds
+  } else if (body.cron_expr && !body.schedule) {
+    transformed.schedule = body.cron_expr
+    delete transformed.cron_expr
+  } else if (body.at_iso && !body.schedule) {
+    transformed.schedule = `at ${body.at_iso}`
+    delete transformed.at_iso
+  }
+
+  ctx.request.body = transformed
   await proxyRequest(ctx, '/api/jobs')
 }
 

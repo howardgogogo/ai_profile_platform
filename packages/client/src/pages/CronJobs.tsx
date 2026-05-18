@@ -159,7 +159,7 @@ export default function CronJobs() {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-text-tertiary mt-1">{job.message}</p>
+                    <p className="text-xs text-text-tertiary mt-1">{job.schedule_display}</p>
                   </div>
                 </div>
               </div>
@@ -238,7 +238,7 @@ export default function CronJobs() {
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
           <div className="rounded-2xl bg-bg-secondary border border-border-medium p-6 shadow-2xl max-w-sm w-full mx-4">
-            <h3 className="text-base font-semibold text-text-primary mb-2">确认删除</h3>
+            <h3 className="text-base font-semibold text-text-primary mb-2">提示</h3>
             <p className="text-sm text-text-tertiary mb-4">
               确定要删除定时任务 <span className="font-medium text-text-primary">{deleteTarget.name || deleteTarget.id}</span>？
             </p>
@@ -252,9 +252,9 @@ export default function CronJobs() {
               <button
                 onClick={handleDelete}
                 disabled={deleting}
-                className="flex-1 rounded-xl gradient-red px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50"
+                className="flex-1 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50"
               >
-                {deleting ? <Loader2 size={14} className="animate-spin" /> : '删除'}
+                {deleting ? <Loader2 size={14} className="animate-spin" /> : '确认删除'}
               </button>
             </div>
           </div>
