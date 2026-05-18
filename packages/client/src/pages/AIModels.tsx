@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
-import { Loader2, Plus, Trash2, X, Star, Edit2, Key, AlertCircle, CheckCircle } from 'lucide-react'
+import { Loader2, Plus, Trash2, X, Star, Edit2, Key, AlertCircle } from 'lucide-react'
 import { listModels, updateModelsConfig } from '../lib/api'
+import ConfirmModal from '../components/ConfirmModal'
+import { useToast } from '../components/ToastProvider'
 
 const PROVIDER_CATALOG = [
   { id: 'anthropic', name: 'Anthropic', icon: '🤖', placeholder: 'sk-ant-api03-...', defaultApi: 'anthropic-messages', defaultModel: 'claude-sonnet-4-20250514', requiresApiKey: true, category: 'official', apiKeyUrl: 'https://console.anthropic.com/' },
@@ -36,16 +38,17 @@ interface ProviderFormData {
 }
 
 export default function AIModels() {
+  const { showToast } = useToast()
   const [configuredModel, setConfiguredModel] = useState('')
   const [configuredProviders, setConfiguredProviders] = useState<Record<string, any>>({})
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [successMsg, setSuccessMsg] = useState('')
 
   const [showPicker, setShowPicker] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [editingProvider, setEditingProvider] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [form, setForm] = useState<ProviderFormData>({
     name: '',
     baseUrl: '',
@@ -56,24 +59,18 @@ export default function AIModels() {
 
   const reload = async () => {
     setLoading(true)
-    setError('')
     try {
       const result = await listModels()
       setConfiguredModel(result.configuredModel || '')
       setConfiguredProviders(result.configuredProviders || {})
     } catch (err: any) {
-      setError(err?.message || '获取模型配置失败')
+      showToast({ message: err?.message || '获取模型配置失败', type: 'error' })
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => { reload() }, [])
-
-  const flash = (msg: string) => {
-    setSuccessMsg(msg)
-    setTimeout(() => setSuccessMsg(''), 3000)
-  }
 
   const openAddPicker = () => {
     setEditingProvider(null)
@@ -95,12 +92,11 @@ export default function AIModels() {
   }
 
   const handleSave = async () => {
-    if (!form.name.trim()) { setError('提供商名称不能为空'); return }
+    if (!form.name.trim()) { showToast({ message: '提供商名称不能为空', type: 'error' }); return }
     const validModels = form.models.filter(m => m.id.trim())
-    if (validModels.length === 0) { setError('至少添加一个模型'); return }
+    if (validModels.length === 0) { showToast({ message: '至少添加一个模型', type: 'error' }); return }
 
     setSaving(true)
-    setError('')
     try {
       const newProviders = { ...configuredProviders }
       if (editingProvider && editingProvider !== form.name.trim()) {
@@ -114,29 +110,33 @@ export default function AIModels() {
       }
       await updateModelsConfig({ providers: newProviders })
       setShowForm(false)
-      flash('配置已保存')
+      showToast({ message: '配置已保存', type: 'success' })
       reload()
     } catch (err: any) {
-      setError(err?.message || '保存失败')
+      showToast({ message: err?.message || '保存失败', type: 'error' })
     } finally {
       setSaving(false)
     }
   }
 
-  const handleDeleteProvider = async (providerName: string) => {
-    if (!confirm(`确定删除提供商 "${providerName}"？`)) return
-    setSaving(true)
-    setError('')
+  const handleDeleteProvider = (providerName: string) => {
+    setDeleteTarget(providerName)
+  }
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
     try {
       const newProviders = { ...configuredProviders }
-      delete newProviders[providerName]
+      delete newProviders[deleteTarget]
       await updateModelsConfig({ providers: newProviders })
-      flash(`已删除 ${providerName}`)
+      showToast({ message: `已删除 ${deleteTarget}`, type: 'success' })
+      setDeleteTarget(null)
       reload()
     } catch (err: any) {
-      setError(err?.message || '删除失败')
+      showToast({ message: err?.message || '删除失败', type: 'error' })
     } finally {
-      setSaving(false)
+      setDeleting(false)
     }
   }
 
@@ -180,22 +180,6 @@ export default function AIModels() {
           添加提供商
         </button>
       </div>
-
-      {/* Messages */}
-      {error && (
-        <div className="mb-4 rounded-xl bg-error-bg p-3 text-sm text-error flex items-center gap-2 border border-error/20">
-          <AlertCircle size={16} />
-          <span className="flex-1">{error}</span>
-          <button onClick={() => setError('')} className="text-error hover:text-error/80"><X size={14} /></button>
-        </div>
-      )}
-
-      {successMsg && (
-        <div className="mb-4 rounded-xl bg-success-bg p-3 text-sm text-success flex items-center gap-2 border border-success/20">
-          <CheckCircle size={16} />
-          {successMsg}
-        </div>
-      )}
 
       {/* Configured Providers */}
       {hasProviders ? (
@@ -415,6 +399,18 @@ export default function AIModels() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={!!deleteTarget}
+        title="提示"
+        message="确定删除该提供商吗？"
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        variant="warning"
+        loading={deleting}
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }
