@@ -11,7 +11,7 @@ export const config = {
   // Leave host undefined by default so Node binds to IPv6 when available,
   // falling back to IPv4 on systems without IPv6 support.
   host: getListenHost() ?? '0.0.0.0',
-  upstream: process.env.UPSTREAM || 'http://127.0.0.1:8650',
+  upstream: process.env.UPSTREAM || 'http://127.0.0.1:8653',
   uploadDir: process.env.UPLOAD_DIR || resolve(homedir(), '.hermes-web-ui', 'upload'),
   dataDir: resolve(__dirname, '..', 'data'),
   corsOrigins: process.env.CORS_ORIGINS || '*',
