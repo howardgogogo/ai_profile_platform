@@ -31,14 +31,15 @@ export default function SearchableSelect({
 
   const selectedOption = options.find(o => o.id === value)
 
-  const filteredOptions = (options || []).filter(
-    o => {
-      const searchLower = search.toLowerCase()
-      const nameMatch = o.name.toLowerCase().includes(searchLower)
-      const providerMatch = o.provider && o.provider.toLowerCase().includes(searchLower)
-      return nameMatch || providerMatch
-    }
-  )
+  // Ensure options is always an array
+  const safeOptions = Array.isArray(options) ? options : []
+
+  const filteredOptions = safeOptions.filter(o => {
+    const searchLower = search.toLowerCase()
+    const nameMatch = o.name?.toLowerCase().includes(searchLower)
+    const providerMatch = o.provider?.toLowerCase().includes(searchLower)
+    return nameMatch || providerMatch
+  })
 
   useEffect(() => {
     if (open && inputRef.current) {
