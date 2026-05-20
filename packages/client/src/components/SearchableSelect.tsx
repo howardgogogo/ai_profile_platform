@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { Search, X, ChevronDown } from 'lucide-react'
 
 interface SearchableSelectOption {
@@ -31,10 +31,10 @@ export default function SearchableSelect({
 
   const selectedOption = options.find(o => o.id === value)
 
-  const filteredOptions = options.filter(
+  const filteredOptions = (options || []).filter(
     o =>
       o.name.toLowerCase().includes(search.toLowerCase()) ||
-      o.provider.toLowerCase().includes(search.toLowerCase())
+      (o.provider && o.provider.toLowerCase().includes(search.toLowerCase()))
   )
 
   useEffect(() => {
