@@ -497,6 +497,7 @@ export default function Chat() {
 
   const formatTimeRelative = (isoString: string) => {
     const date = new Date(isoString)
+    if (isNaN(date.getTime())) return ''
     const now = new Date()
     const diff = now.getTime() - date.getTime()
     const hours = diff / (1000 * 60 * 60)
@@ -1133,32 +1134,46 @@ export default function Chat() {
                           const emp = employeeAvatarMap[empId] || getEmployeeInfo(empId)
                           const isActive = activeSessionKey === conv.id
                           return (
-                            <button
+                            <div
                               key={conv.id}
-                              onClick={() => handleContinueChat(conv)}
-                              className={`w-full text-left p-2 rounded-xl transition-all group ${
+                              className={`group relative rounded-xl transition-all ${
                                 isActive ? 'bg-primary/10 ring-1 ring-primary/20' : 'hover:bg-bg-tertiary'
                               }`}
                             >
-                              <div className="flex items-center gap-2 mb-1">
-                                {emp.avatar ? (
-                                  <img
-                                    src={emp.avatar}
-                                    alt={emp.name}
-                                    className="h-5 w-5 rounded-full object-cover"
-                                  />
-                                ) : (
-                                  <span className="text-xs">{emp.emoji}</span>
-                                )}
-                                <span className="text-xs font-medium text-text-primary truncate">{emp.name}</span>
+                              <button
+                                onClick={() => handleContinueChat(conv)}
+                                className="w-full text-left p-2 pr-8"
+                              >
+                                <div className="flex items-center gap-2 mb-1">
+                                  {emp.avatar ? (
+                                    <img
+                                      src={emp.avatar}
+                                      alt={emp.name}
+                                      className="h-5 w-5 rounded-full object-cover"
+                                    />
+                                  ) : (
+                                    <span className="text-xs">{emp.emoji}</span>
+                                  )}
+                                  <span className="text-xs font-medium text-text-primary truncate">{emp.name}</span>
+                                </div>
+                                <div className="text-[10px] text-text-tertiary truncate">
+                                  {conv.preview}
+                                </div>
+                                <div className="text-[9px] text-text-tertiary mt-1">
+                                  {formatTimeRelative(String(conv.last_active * 1000))}
+                                </div>
+                              </button>
+                              {/* Actions */}
+                              <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  onClick={e => handleDeleteSession(conv.id, e)}
+                                  className="p-1 rounded hover:bg-error/10 text-text-tertiary hover:text-error"
+                                  title="删除"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
                               </div>
-                              <div className="text-[10px] text-text-tertiary truncate">
-                                {conv.preview}
-                              </div>
-                              <div className="text-[9px] text-text-tertiary mt-1">
-                                {formatTimeRelative(String(conv.last_active * 1000))}
-                              </div>
-                            </button>
+                            </div>
                           )
                         })}
                       </div>
