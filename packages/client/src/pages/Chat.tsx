@@ -1160,7 +1160,7 @@ export default function Chat() {
                                   {conv.preview}
                                 </div>
                                 <div className="text-[9px] text-text-tertiary mt-1">
-                                  {formatTimeRelative(String(conv.last_active * 1000))}
+                                  {formatTimeRelative(String((conv.last_active || conv.started_at) * 1000))}
                                 </div>
                               </button>
                               {/* Actions */}
