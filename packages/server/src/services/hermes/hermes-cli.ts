@@ -8,6 +8,9 @@ const execFileAsync = promisify(execFile)
 const execOpts = { windowsHide: true }
 const isDocker = existsSync('/.dockerenv')
 
+// Lock to prevent concurrent gateway restart calls
+let gatewayRestartLock = false
+
 function resolveHermesBin(): string {
   const envBin = process.env.HERMES_BIN?.trim()
   if (envBin) return envBin
@@ -276,17 +279,31 @@ export async function startGatewayBackground(): Promise<number | null> {
  * Restart Hermes gateway
  */
 export async function restartGateway(): Promise<string> {
-  if (isDocker) {
-    try { await stopGateway() } catch { }
-    const pid = await startGatewayBackground()
-    return pid ? `Gateway restarted (PID: ${pid})` : 'Gateway restart triggered'
+  // Prevent concurrent restart calls
+  if (gatewayRestartLock) {
+    logger.debug('Gateway restart already in progress, skipping')
+    return 'Gateway restart already in progress'
   }
+  gatewayRestartLock = true
+  try {
+    if (isDocker) {
+      try { await stopGateway() } catch { }
+      const pid = await startGatewayBackground()
+      return pid ? `Gateway restarted (PID: ${pid})` : 'Gateway restart triggered'
+    }
 
-  const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['gateway', 'restart'], {
-    timeout: 30000,
-    ...execOpts,
-  })
-  return stdout || stderr
+    const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['gateway', 'restart'], {
+      timeout: 30000,
+      ...execOpts,
+    })
+    return stdout || stderr
+  } catch (err: any) {
+    // Log error but don't throw - gateway restart failures shouldn't break the request
+    logger.error(err, 'Gateway restart failed')
+    return `Gateway restart failed: ${err.message}`
+  } finally {
+    gatewayRestartLock = false
+  }
 }
 
 /**
