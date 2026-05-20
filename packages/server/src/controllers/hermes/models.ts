@@ -1,6 +1,7 @@
 import { readFile } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
-import { getActiveEnvPath, getActiveAuthPath, getAllProfileConfigs } from '../../services/hermes/hermes-profile'
+import { join } from 'path'
+import { getActiveEnvPath, getActiveAuthPath, getAllProfileConfigs, getProfileDir } from '../../services/hermes/hermes-profile'
 import { readConfigYaml, writeConfigYaml, fetchProviderModels, buildModelGroups, PROVIDER_ENV_MAP } from '../../services/config-helpers'
 import { buildProviderModelMap, PROVIDER_PRESETS } from '../../shared/providers'
 import { getCopilotModelsDetailed, resolveCopilotOAuthToken, type CopilotModelMeta } from '../../services/hermes/copilot-models'
@@ -8,6 +9,39 @@ import { readAppConfig } from '../../services/app-config'
 import YAML from 'js-yaml'
 
 const PROVIDER_MODEL_CATALOG = buildProviderModelMap()
+
+// Read profile's config.yaml
+function readProfileConfig(profileName: string): Record<string, any> {
+  const configPath = join(getProfileDir(profileName.toLowerCase()), 'config.yaml')
+  if (!existsSync(configPath)) return {}
+  try {
+    const raw = readFileSync(configPath, 'utf-8')
+    return (YAML.load(raw) as Record<string, any>) || {}
+  } catch { return {} }
+}
+
+// Get profile models from all employee profiles
+function getProfileModels(): Array<{ name: string; provider: string; model: string }> {
+  const profiles: Array<{ name: string; provider: string; model: string }> = []
+  const configs = getAllProfileConfigs()
+  for (const { name, path } of configs) {
+    if (name === 'xiaoya') continue // Skip default xiaoya profile
+    try {
+      const config = readProfileConfig(name)
+      if (config.model && typeof config.model === 'object') {
+        const model = config.model as Record<string, any>
+        if (model.default) {
+          profiles.push({
+            name,
+            provider: model.provider || '',
+            model: model.default,
+          })
+        }
+      }
+    } catch { /* skip invalid profiles */ }
+  }
+  return profiles
+}
 
 async function isCopilotAuthorized(envContent: string): Promise<boolean> {
   return !!(await resolveCopilotOAuthToken(envContent))
@@ -205,10 +239,13 @@ export async function getConfigModels(ctx: any) {
       }
     }
 
+    const profileModels = getProfileModels()
+
     ctx.body = {
       models: groups.flatMap((g: any) => g.models || []),
       configured_providers: providers,
       default_model: defaultModel,
+      profile_models: profileModels,
     }
   } catch (err: any) {
     ctx.status = 500

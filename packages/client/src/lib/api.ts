@@ -774,16 +774,23 @@ export interface ModelChoice {
   reasoning?: boolean
 }
 
+export interface ProfileModel {
+  name: string
+  provider: string
+  model: string
+}
+
 export interface ModelsResult {
   models: ModelChoice[]
   configuredModel: string
   configuredProviders: Record<string, unknown>
+  profileModels: ProfileModel[]
 }
 
 export async function listModels(): Promise<ModelsResult> {
   // Get providers from platform config endpoint
   try {
-    const config = await fetchJSON<{ default_model: string; configured_providers: Record<string, any> }>('/api/hermes/models/config')
+    const config = await fetchJSON<{ default_model: string; configured_providers: Record<string, any>; profile_models?: ProfileModel[] }>('/api/hermes/models/config')
     // Get available models from the models list
     let models: ModelChoice[] = []
     try {
@@ -796,12 +803,14 @@ export async function listModels(): Promise<ModelsResult> {
       models,
       configuredModel: config.default_model || '',
       configuredProviders: config.configured_providers || {},
+      profileModels: config.profile_models || [],
     }
   } catch {
     return {
       models: [],
       configuredModel: '',
       configuredProviders: {},
+      profileModels: [],
     }
   }
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Loader2, Plus, Trash2, X, Star, Edit2, Key, AlertCircle } from 'lucide-react'
+import { Loader2, Plus, Trash2, X, Star, Edit2, Key, AlertCircle, User } from 'lucide-react'
 import { listModels, updateModelsConfig } from '../lib/api'
+import type { ProfileModel } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
 import { useToast } from '../components/ToastProvider'
 
@@ -41,6 +42,7 @@ export default function AIModels() {
   const { showToast } = useToast()
   const [configuredModel, setConfiguredModel] = useState('')
   const [configuredProviders, setConfiguredProviders] = useState<Record<string, any>>({})
+  const [profileModels, setProfileModels] = useState<ProfileModel[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
@@ -64,6 +66,7 @@ export default function AIModels() {
       const result = await listModels()
       setConfiguredModel(result.configuredModel || '')
       setConfiguredProviders(result.configuredProviders || {})
+      setProfileModels(result.profileModels || [])
     } catch (err: any) {
       showToast({ message: err?.message || '获取模型配置失败', type: 'error' })
     } finally {
@@ -181,6 +184,35 @@ export default function AIModels() {
           添加提供商
         </button>
       </div>
+
+      {/* Profile Models Section */}
+      {profileModels.length > 0 && (
+        <div className="mb-8">
+          <div className="flex items-center gap-2 mb-4">
+            <User size={14} className="text-text-tertiary" />
+            <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider">员工配置模型</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {profileModels.map(pm => (
+              <div key={pm.name} className="rounded-xl border border-border-subtle bg-bg-secondary p-4 hover:border-primary/30 transition-all">
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-bg-tertiary shadow-sm text-lg">
+                    👤
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-text-primary">{pm.name}</h4>
+                    <p className="text-xs text-text-tertiary">{pm.provider || '未设置提供商'}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg bg-bg-tertiary p-2.5">
+                  <Star size={10} className="text-primary" />
+                  <span className="text-sm text-text-primary">{pm.model}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Configured Providers */}
       {hasProviders ? (
