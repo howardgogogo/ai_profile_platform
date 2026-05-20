@@ -32,9 +32,12 @@ export default function SearchableSelect({
   const selectedOption = options.find(o => o.id === value)
 
   const filteredOptions = (options || []).filter(
-    o =>
-      o.name.toLowerCase().includes(search.toLowerCase()) ||
-      (o.provider && o.provider.toLowerCase().includes(search.toLowerCase()))
+    o => {
+      const searchLower = search.toLowerCase()
+      const nameMatch = o.name.toLowerCase().includes(searchLower)
+      const providerMatch = o.provider && o.provider.toLowerCase().includes(searchLower)
+      return nameMatch || providerMatch
+    }
   )
 
   useEffect(() => {
@@ -71,7 +74,12 @@ export default function SearchableSelect({
     <div ref={containerRef} className="relative">
       <button
         type="button"
-        onClick={() => !disabled && setOpen(!open)}
+        onClick={() => {
+          if (!disabled) {
+            setOpen(!open)
+            if (!open) setSearch('')
+          }
+        }}
         disabled={disabled}
         className="w-full flex items-center justify-between rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-left outline-none transition-all disabled:opacity-50 focus:border-primary focus:ring-2 focus:ring-primary/20"
       >
@@ -103,7 +111,6 @@ export default function SearchableSelect({
                   e.stopPropagation()
                   setSearch(e.target.value)
                 }}
-                onKeyDown={e => e.stopPropagation()}
                 placeholder="搜索模型..."
                 className="flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary"
               />
