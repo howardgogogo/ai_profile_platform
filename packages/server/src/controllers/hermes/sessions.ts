@@ -41,8 +41,10 @@ export async function listConversations(ctx: any) {
   const employeeId = (ctx.query.employee_id as string) || undefined
 
   if (useLocalSessionStore()) {
-    const profile = getActiveProfileName()
-    const sessions = localListSessions(profile, source, limit && limit > 0 ? limit : 200, employeeId)
+    // When employeeId is set, use it as profile (sessions stored with employeeId as profile).
+    // When no employeeId, pass empty string to listSessions so it returns ALL profiles.
+    const profile = employeeId ? employeeId : ''
+    const sessions = localListSessions(profile, source, limit && limit > 0 ? limit : 200)
     const summaries: ConversationSummary[] = sessions.map(s => ({
       id: s.id,
       source: s.source,

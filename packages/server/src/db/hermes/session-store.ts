@@ -208,13 +208,9 @@ export function renameSession(id: string, title: string): boolean {
   return result.changes > 0
 }
 
-export function listSessions(profile: string, source?: string, limit = 2000, employeeId?: string): HermesSessionRow[] {
+export function listSessions(profile: string, source?: string, limit = 2000): HermesSessionRow[] {
   if (!isSqliteAvailable()) return []
   const db = getDb()!
-
-  // employeeId filters by sessions whose id starts with 'agent:{employeeId}:'
-  const employeeClause = employeeId ? `AND s.id LIKE ?` : ''
-  const employeePattern = employeeId ? `agent:${employeeId}:%` : ''
 
   // Use a subquery to generate preview from first user message if not set
   const sql = `
@@ -232,19 +228,15 @@ export function listSessions(profile: string, source?: string, limit = 2000, emp
         ''
       ) AS preview
     FROM ${SESSIONS_TABLE} s
-    WHERE s.profile = ?
+    ${profile ? 'WHERE s.profile = ?' : 'WHERE 1=1'}
       ${source ? 'AND s.source = ?' : ''}
-      ${employeeClause}
     ORDER BY s.last_active DESC
     LIMIT ?
   `
 
-  const params: any[] = [profile]
+  const params: any[] = profile ? [profile] : []
   if (source) {
     params.push(source)
-  }
-  if (employeeId) {
-    params.push(employeePattern)
   }
   params.push(limit)
 
