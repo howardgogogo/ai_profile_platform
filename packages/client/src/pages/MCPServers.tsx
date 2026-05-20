@@ -11,14 +11,6 @@ interface MCPServer {
   enabled: boolean
 }
 
-interface EmployeeBinding {
-  id: string
-  employee_id: string
-  employee_name?: string
-  server_id: string
-  permissions: string[]
-}
-
 export default function MCPServers() {
   const [servers, setServers] = useState<MCPServer[]>([])
   const [loading, setLoading] = useState(true)
@@ -38,7 +30,7 @@ export default function MCPServers() {
   // Employee bindings state
   const [showBindingsModal, setShowBindingsModal] = useState(false)
   const [selectedServer, setSelectedServer] = useState<MCPServer | null>(null)
-  const [bindings, setBindings] = useState<EmployeeBinding[]>([])
+  const [employeeMcpMap, setEmployeeMcpMap] = useState<Record<string, string[]>>({})
   const [availableEmployees, setAvailableEmployees] = useState<Array<{ id: string; name: string }>>([])
   const [loadingBindings, setLoadingBindings] = useState(false)
 
@@ -169,22 +161,20 @@ export default function MCPServers() {
     try {
       const token = localStorage.getItem('hermes_access_token')
 
-      // Fetch bindings
-      const bindingsRes = await fetch(`/api/mcp/employees/${server.id}/bindings`, {
-        headers: { 'Authorization': `Bearer ${token}` },
-      })
-      if (bindingsRes.ok) {
-        const bindingsData = await bindingsRes.json()
-        setBindings(bindingsData.bindings || [])
-      }
-
-      // Fetch all employees
-      const employeesRes = await fetch('/api/employees', {
+      // Fetch all employees with their MCP services
+      const employeesRes = await fetch('/api/hermes/employees', {
         headers: { 'Authorization': `Bearer ${token}` },
       })
       if (employeesRes.ok) {
         const employeesData = await employeesRes.json()
         setAvailableEmployees(employeesData.employees || [])
+
+        // Build a map of employee name -> list of MCP server names they have
+        const mcpMap: Record<string, string[]> = {}
+        for (const emp of employeesData.employees || []) {
+          mcpMap[emp.name] = (emp.mcp_services || []).map((s: any) => s.name)
+        }
+        setEmployeeMcpMap(mcpMap)
       }
     } catch (err: any) {
       console.error('Failed to load bindings:', err)
@@ -193,36 +183,42 @@ export default function MCPServers() {
     }
   }
 
-  const toggleEmployeeBinding = async (employeeId: string) => {
+  const toggleEmployeeBinding = async (employeeName: string) => {
     if (!selectedServer) return
 
     const token = localStorage.getItem('hermes_access_token')
-    const existingBinding = bindings.find(b => b.employee_id === employeeId)
+    const hasServer = (employeeMcpMap[employeeName] || []).includes(selectedServer.name)
 
     try {
-      if (existingBinding) {
+      if (hasServer) {
         // Remove binding
         const res = await fetch(
-          `/api/mcp/employees/${existingBinding.id}/bindings/${existingBinding.id}`,
+          `/api/mcp/employees/${employeeName}/bindings/${selectedServer.name}`,
           {
             method: 'DELETE',
             headers: { 'Authorization': `Bearer ${token}` },
           }
         )
         if (!res.ok) throw new Error('取消绑定失败')
-        setBindings(prev => prev.filter(b => b.id !== existingBinding.id))
+        setEmployeeMcpMap(prev => ({
+          ...prev,
+          [employeeName]: (prev[employeeName] || []).filter(n => n !== selectedServer.name),
+        }))
       } else {
         // Create binding
-        const res = await fetch(`/api/mcp/employees/${employeeId}/bindings`, {
+        const res = await fetch(`/api/mcp/employees/${employeeName}/bindings`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`,
           },
-          body: JSON.stringify({ server_id: selectedServer.id }),
+          body: JSON.stringify({ server_id: selectedServer.name }),
         })
         if (!res.ok) throw new Error('绑定失败')
-        await openBindingsModal(selectedServer) // Refresh bindings
+        setEmployeeMcpMap(prev => ({
+          ...prev,
+          [employeeName]: [...(prev[employeeName] || []), selectedServer.name],
+        }))
       }
     } catch (err: any) {
       setError(err?.message || '操作失败')
@@ -546,20 +542,20 @@ export default function MCPServers() {
                   <p className="text-sm text-text-tertiary text-center py-8">暂无可用员工</p>
                 ) : (
                   availableEmployees.map(employee => {
-                    const isBound = bindings.some(b => b.employee_id === employee.id)
+                    const isBound = (employeeMcpMap[employee.name] || []).includes(selectedServer.name)
                     return (
                       <div
-                        key={employee.id}
+                        key={employee.name}
                         className={`flex items-center justify-between p-3 rounded-xl border transition-all ${
                           isBound ? 'bg-primary/5 border-primary/30' : 'bg-bg-tertiary border-border-subtle'
                         }`}
                       >
                         <div>
-                          <p className="text-sm font-medium text-text-primary">{employee.name}</p>
-                          <p className="text-xs text-text-tertiary">{employee.id}</p>
+                          <p className="text-sm font-medium text-text-primary">{employee.alias || employee.name}</p>
+                          <p className="text-xs text-text-tertiary">{employee.name}</p>
                         </div>
                         <button
-                          onClick={() => toggleEmployeeBinding(employee.id)}
+                          onClick={() => toggleEmployeeBinding(employee.name)}
                           className={`h-6 w-11 rounded-full transition-colors ${
                             isBound ? 'bg-primary' : 'bg-bg-tertiary'
                           }`}
