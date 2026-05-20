@@ -56,6 +56,7 @@ export default function AIModels() {
     apiKey: '',
     models: [{ id: '', name: '' }],
   })
+  const [error, setError] = useState<string | null>(null)
 
   const reload = async () => {
     setLoading(true)

@@ -1,10 +1,11 @@
 import { readFile } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
-import { getActiveEnvPath, getActiveAuthPath } from '../../services/hermes/hermes-profile'
+import { getActiveEnvPath, getActiveAuthPath, getAllProfileConfigs } from '../../services/hermes/hermes-profile'
 import { readConfigYaml, writeConfigYaml, fetchProviderModels, buildModelGroups, PROVIDER_ENV_MAP } from '../../services/config-helpers'
 import { buildProviderModelMap, PROVIDER_PRESETS } from '../../shared/providers'
 import { getCopilotModelsDetailed, resolveCopilotOAuthToken, type CopilotModelMeta } from '../../services/hermes/copilot-models'
 import { readAppConfig } from '../../services/app-config'
+import YAML from 'js-yaml'
 
 const PROVIDER_MODEL_CATALOG = buildProviderModelMap()
 
@@ -259,6 +260,36 @@ export async function setConfigModel(ctx: any) {
     }
 
     await writeConfigYaml(config)
+
+    // Sync model and custom_providers to all profiles
+    const syncModel = config.model ? { ...config.model } : undefined
+    const syncCustomProviders = config.custom_providers ? [...config.custom_providers] : undefined
+    if (syncModel || syncCustomProviders) {
+      const allConfigs = getAllProfileConfigs()
+      for (const { path } of allConfigs) {
+        try {
+          const raw = readFileSync(path, 'utf-8')
+          const profileConfig = (YAML.load(raw) as Record<string, any>) || {}
+
+          if (syncModel) {
+            profileConfig.model = { ...(profileConfig.model || {}), ...syncModel }
+          }
+          if (syncCustomProviders) {
+            profileConfig.custom_providers = [...syncCustomProviders]
+          }
+
+          const yamlStr = YAML.dump(profileConfig, { lineWidth: -1, noRefs: true, quotingType: '"', forceQuotes: true })
+          readFileSync(path, 'utf-8') // verify we can read
+          // Use writeFileSync to avoid changing readFile to async
+          const { writeFileSync: wfs } = require('fs')
+          wfs(path, yamlStr, 'utf-8')
+        } catch (err) {
+          // Skip profiles that fail to update
+          console.error(`Failed to sync config to ${path}:`, err)
+        }
+      }
+    }
+
     ctx.body = { success: true }
   } catch (err: any) {
     ctx.status = 500

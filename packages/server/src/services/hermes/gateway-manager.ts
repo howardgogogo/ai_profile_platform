@@ -144,7 +144,6 @@ export class GatewayManager {
 
   /** 获取 profile 的 home 目录路径 */
   private profileDir(name: string): string {
-    if (name === 'xiaoya') return HERMES_BASE
     return join(HERMES_BASE, 'profiles', name)
   }
 
@@ -461,12 +460,10 @@ export class GatewayManager {
     if (needsRunMode) {
       // WSL / Docker：无 systemd/launchd，用 "gateway run" 作为 detached 子进程
       return new Promise((resolve, reject) => {
-        const env = { ...process.env, HERMES_HOME: hermesHome }
-        const child = spawn(HERMES_BIN, ['gateway', 'run', '--replace'], {
+        const child = spawn(HERMES_BIN, ['gateway', 'run', '--replace', '--profile', name], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
-          env,
         })
         child.unref()
 
@@ -481,20 +478,17 @@ export class GatewayManager {
 
     // 正常系统：先 start，失败则 restart（处理服务已运行的情况）
     logger.info('Starting gateway for profile "%s" (start mode, port: %d)', name, port)
-    const env = { ...process.env, HERMES_HOME: hermesHome }
     try {
-      const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'start'], {
+      const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'start', '--profile', name], {
         timeout: 30000,
-        env,
         windowsHide: true,
       })
       logger.debug('gateway start output: %s', stdout?.trim())
     } catch {
       // start 失败（可能服务已运行），用 restart
       try {
-        const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'restart'], {
+        const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'restart', '--profile', name], {
           timeout: 30000,
-          env,
           windowsHide: true,
         })
         logger.debug('gateway restart output: %s', stdout?.trim())
@@ -540,11 +534,8 @@ export class GatewayManager {
     if (!needsRunMode) {
       // 正常系统：通过 hermes CLI 停止系统服务
       try {
-        const hermesHome = this.profileDir(name)
-        const env = { ...process.env, HERMES_HOME: hermesHome }
-        await execFileAsync(HERMES_BIN, ['gateway', 'stop'], {
+        await execFileAsync(HERMES_BIN, ['gateway', 'stop', '--profile', name], {
           timeout: 10000,
-          env,
           windowsHide: true,
         })
       } catch { }
