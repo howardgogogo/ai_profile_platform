@@ -76,7 +76,7 @@ export default function Dashboard() {
 
     // 如果没有现有 session，创建新 session
     const sessionKey = `agent:${employee.id}:session-${Date.now()}`
-    await sendChatMessage(sessionKey, message)
+    await sendChatMessage(sessionKey, message, employee.id, { waitForCompletion: true })
     navigate(`/chat?session=${sessionKey}`)
   }
 

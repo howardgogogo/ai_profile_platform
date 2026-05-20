@@ -171,7 +171,7 @@ export function connectChatSocket(profile?: string): Socket | null {
     chatSocket = io('/', {
       auth: { token },
       path: '/socket.io',
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       query: {
         ...(profile ? { profile } : {}),
         token,
@@ -454,6 +454,7 @@ export async function sendChatMessage(
   sessionKey: string,
   message: string,
   profile?: string,
+  options?: { waitForCompletion?: boolean },
 ): Promise<{ ok: boolean; runId: string | null }> {
   return new Promise((resolve, reject) => {
     const socket = connectChatSocket(profile)
@@ -464,26 +465,38 @@ export async function sendChatMessage(
 
     let resolved = false
 
+    let runId: string | null = null
+
     const onStarted = (data: any) => {
-      // Server emits run.started without session_id field
-      // Just resolve on first run.started since each sendChatMessage has one-shot semantics
+      runId = data.run_id || null
+      if (!options?.waitForCompletion && !resolved) {
+        resolved = true
+        cleanup()
+        resolve({ ok: true, runId })
+      }
+    }
+
+    const onCompleted = (data: any) => {
+      if (data.session_id !== sessionKey) return
       if (!resolved) {
         resolved = true
         cleanup()
-        resolve({ ok: true, runId: data.run_id })
+        resolve({ ok: true, runId: data.run_id || runId })
       }
     }
 
     const onError = (err: any) => {
+      if (err?.session_id && err.session_id !== sessionKey) return
       if (!resolved) {
         resolved = true
         cleanup()
-        reject(new Error(err?.message || 'Chat error'))
+        reject(new Error(err?.message || err?.error?.message || 'Chat error'))
       }
     }
 
     const cleanup = () => {
       socket.off('run.started', onStarted)
+      socket.off('run.completed', onCompleted)
       socket.off('run.error', onError)
       socket.off('run.failed', onError)
     }
@@ -494,17 +507,18 @@ export async function sendChatMessage(
     })
 
     socket.on('run.started', onStarted)
+    socket.on('run.completed', onCompleted)
     socket.on('run.error', onError)
     socket.on('run.failed', onError)
 
-    // Timeout after 30 seconds
+    const timeoutMs = options?.waitForCompletion ? 120000 : 30000
     setTimeout(() => {
       if (!resolved) {
         resolved = true
         cleanup()
         reject(new Error('Chat timeout'))
       }
-    }, 30000)
+    }, timeoutMs)
   })
 }
 

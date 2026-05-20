@@ -24,7 +24,7 @@ import {
   useLocalSessionStore,
 } from '../../db/hermes/session-store'
 import { getDb } from '../../db/index'
-import { getSessionDetailFromDb } from '../../db/hermes/sessions-db'
+import { getSessionDetailFromDb, getSessionDetailFromDbWithProfile } from '../../db/hermes/sessions-db'
 import { getModelContextLength } from './model-context'
 import { ChatContextCompressor, countTokens, SUMMARY_PREFIX } from '../../lib/context-compressor'
 import { getCompressionSnapshot } from '../../db/hermes/compression-snapshot'
@@ -1318,7 +1318,11 @@ export class ChatRunSocket {
         const prof = state.profile
         this.hermesSessionIds.delete(sessionId)
         state.profile = undefined
-        await this.syncFromHermes(socket, sessionId, hermesId, prof)
+        const synced = await this.syncFromHermes(socket, sessionId, hermesId, prof)
+        this.persistStateMessagesFallback(sessionId, hermesId)
+        if (!synced) {
+          this.enqueueEphemeralDelete(hermesId, prof)
+        }
       }
 
     }
@@ -1473,7 +1477,9 @@ export class ChatRunSocket {
     try {
       let detail: Awaited<ReturnType<typeof getSessionDetailFromDb>> | null = null
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        detail = await getSessionDetailFromDb(hermesSessionId)
+        detail = profile && profile !== 'xiaoya'
+          ? await getSessionDetailFromDbWithProfile(hermesSessionId, profile)
+          : await getSessionDetailFromDb(hermesSessionId)
         if (!detail || !detail.messages?.length) {
           logger.warn('[chat-run-socket] syncFromHermes: no data for Hermes session %s (attempt %d/%d)', hermesSessionId, attempt, maxAttempts)
           logger.info({ localSessionId, hermesSessionId, attempt, maxAttempts }, '[chat-run-socket][abort] sync waiting for Hermes data')
@@ -1609,6 +1615,41 @@ export class ChatRunSocket {
       return false
     }
   }
+
+  private persistStateMessagesFallback(localSessionId: string, hermesSessionId: string): boolean {
+    const state = this.sessionMap.get(localSessionId)
+    if (!state) return false
+
+    const existing = getSessionDetail(localSessionId)?.messages || []
+    const existingAssistantCount = existing.filter(m => m.role === 'assistant' || m.role === 'tool').length
+
+    const toInsert = state.messages
+      .filter(m => m.hermesSessionId === hermesSessionId && m.role !== 'user')
+      .filter(m => m.content?.trim() || m.reasoning?.trim() || m.tool_name || m.tool_calls?.length)
+      .slice(existingAssistantCount)
+
+    if (toInsert.length === 0) return false
+
+    addMessages(toInsert.map(msg => ({
+      session_id: localSessionId,
+      role: msg.role,
+      content: msg.content || '',
+      tool_call_id: msg.tool_call_id || null,
+      tool_calls: msg.tool_calls || null,
+      tool_name: msg.tool_name || null,
+      timestamp: msg.timestamp || Math.floor(Date.now() / 1000),
+      token_count: msg.token_count || null,
+      finish_reason: msg.finish_reason || null,
+      reasoning: msg.reasoning || null,
+      reasoning_details: msg.reasoning_details || null,
+      reasoning_content: msg.reasoning_content || null,
+      codex_reasoning_items: msg.codex_reasoning_items || null,
+    })))
+    updateSessionStats(localSessionId)
+    logger.info('[chat-run-socket] persisted %d in-memory messages to local session %s as fallback', toInsert.length, localSessionId)
+    return true
+  }
+
   private replaceByHermesSessionId(session_id: string, hermesSessionId: string, newItems: SessionMessage[]) {
     let start = -1
     let end = -1
