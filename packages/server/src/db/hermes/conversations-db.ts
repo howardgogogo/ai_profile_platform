@@ -397,7 +397,12 @@ function buildConversationSessionSql(source?: string, employeeId?: string): { sq
           SELECT SUBSTR(REPLACE(REPLACE(m.content, CHAR(10), ' '), CHAR(13), ' '), 1, 80)
           FROM messages m
           WHERE m.session_id = s.id
-            AND ${VISIBLE_HUMAN_MESSAGE_SQL}
+            AND m.role = 'user'
+            AND m.content IS NOT NULL
+            AND m.content != ''
+            AND LOWER(m.content) NOT LIKE '[system:%'
+            AND LOWER(m.content) NOT LIKE 'you''ve reached the maximum%'
+            AND LOWER(m.content) NOT LIKE 'you have reached the maximum%'
           ORDER BY m.timestamp, m.id
           LIMIT 1
         ),
