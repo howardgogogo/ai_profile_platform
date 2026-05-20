@@ -4,6 +4,7 @@
  */
 import { isSqliteAvailable, getDb } from '../index'
 import { SESSIONS_TABLE, MESSAGES_TABLE } from './schemas'
+import { textFromContent } from './conversations-db'
 
 // Re-export types for compatibility with sessions-db.ts consumers
 export interface HermesSessionRow {
@@ -78,7 +79,8 @@ function parseToolCalls(value: unknown): any[] | null {
 
 function mapSessionRow(row: Record<string, unknown>): HermesSessionRow {
   const rawTitle = row.title != null ? String(row.title) : null
-  const preview = String(row.preview || '')
+  const previewRaw = String(row.preview || '')
+  const preview = textFromContent(previewRaw).replace(/\s+/g, ' ').trim()
   const title = rawTitle || (preview ? (preview.length > 40 ? preview.slice(0, 40) + '...' : preview) : null)
   return {
     id: String(row.id || ''),
@@ -219,9 +221,9 @@ export function listSessions(profile: string, source?: string, limit = 2000): He
       COALESCE(
         s.preview,
         (
-          SELECT SUBSTR(REPLACE(REPLACE(m.content, CHAR(10), ' '), CHAR(13), ' '), 1, 63)
+          SELECT m.content
           FROM ${MESSAGES_TABLE} m
-          WHERE m.session_id = s.id AND m.role = 'user' AND m.content IS NOT NULL
+          WHERE m.session_id = s.id AND m.role = 'user' AND m.content IS NOT NULL AND m.content != ''
           ORDER BY m.timestamp, m.id
           LIMIT 1
         ),

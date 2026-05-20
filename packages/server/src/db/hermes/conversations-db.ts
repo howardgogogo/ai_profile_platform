@@ -88,7 +88,7 @@ function safeText(value: unknown): string {
   return ''
 }
 
-function textFromContent(value: unknown): string {
+export function textFromContent(value: unknown): string {
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (trimmed && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
