@@ -9,6 +9,7 @@ import { getActiveConfigPath, getActiveEnvPath, getProfileDir } from '../../serv
 import { saveEnvValue, getHermesDir } from '../../services/config-helpers'
 import { logger } from '../../services/logger'
 import { randomBytes } from 'crypto'
+import { listSessions as localListSessions } from '../../db/hermes/session-store'
 
 export const mcpRoutes = new Router()
 
@@ -343,7 +344,39 @@ mcpRoutes.delete('/api/employees/:employeeId/channels/:channelType', ctx => {
 
 // Employee sessions
 mcpRoutes.get('/api/employees/:employeeId/sessions', ctx => {
-  ctx.body = { sessions: [] }
+  const { employeeId } = ctx.params
+  const status = (ctx.query.status as string) || 'all'
+
+  // Sessions are stored with profile = employeeId (lowercase)
+  const profile = employeeId.toLowerCase()
+  let sessions = localListSessions(profile)
+
+  // Filter by status
+  if (status !== 'all') {
+    sessions = sessions.filter(s => {
+      if (status === 'active') return s.ended_at == null
+      if (status === 'archived') return s.ended_at != null
+      return true
+    })
+  }
+
+  // Sort by last_active descending
+  sessions.sort((a, b) => b.last_active - a.last_active)
+
+  ctx.body = {
+    sessions: sessions.map(s => ({
+      id: s.id,
+      user_id: s.user_id,
+      employee_id: employeeId,
+      session_key: s.id,
+      title: s.title,
+      status: s.ended_at == null ? 'active' : 'archived',
+      session_metadata: {},
+      created_at: new Date(s.started_at * 1000).toISOString(),
+      updated_at: new Date(s.last_active * 1000).toISOString(),
+      archived_at: s.ended_at ? new Date(s.ended_at * 1000).toISOString() : null,
+    }))
+  }
 })
 
 mcpRoutes.post('/api/employees/:employeeId/sessions', ctx => {
