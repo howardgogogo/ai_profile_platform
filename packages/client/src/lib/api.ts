@@ -65,6 +65,7 @@ export interface Session {
   title?: string
   created_at: string | null
   updated_at: string | null
+  preview?: string
 }
 
 export interface SessionDetail {
@@ -410,6 +411,7 @@ export async function listSessions(): Promise<Session[]> {
     title: s.title || null,
     created_at: s.started_at ? new Date(s.started_at * 1000).toISOString() : null,
     updated_at: s.last_active ? new Date(s.last_active * 1000).toISOString() : null,
+    preview: s.preview || null,
   }))
 }
 
