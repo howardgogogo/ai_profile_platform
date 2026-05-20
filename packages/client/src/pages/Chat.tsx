@@ -312,6 +312,16 @@ export default function Chat() {
     loadEmployees()
   }, [loadEmployeesCatalog, loadSessions, loadEmployees])
 
+  // Reload sessions when window gains focus (e.g. after profile switch via another mechanism)
+  useEffect(() => {
+    const onFocus = () => {
+      loadSessions()
+      fetchHistory(employeeFilter || undefined)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [employeeFilter, loadSessions])
+
   useEffect(() => {
     if (!showAgentDropdown) return
     const handler = (e: MouseEvent) => {
@@ -471,14 +481,13 @@ export default function Chat() {
 
   const handleEmployeeFilterChange = (employeeId: string) => {
     setEmployeeFilter(employeeId)
-    // Clear current session, conversations, and sessions when changing filter
+    // Clear current session and sessions when changing filter
+    // (fetchHistory is called by useEffect([employeeFilter]) below)
     setSearchParams({})
     setMessages([])
-    setConversations([])
     setSessions([])
     activeSessionKeyRef.current = ''
     setActiveSessionKey('')
-    fetchHistory(employeeId || undefined)
   }
 
   const handleContinueChat = (conversation: ConversationItem) => {
@@ -560,7 +569,6 @@ export default function Chat() {
     setSearchParams({ session: key })
     setConversations([])
     setEmployeeFilter(employeeId)
-    fetchHistory(employeeId)
     setTimeout(() => inputRef.current?.focus(), 100)
     loadSessions()
   }

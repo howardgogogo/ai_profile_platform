@@ -101,8 +101,9 @@ export default function Sidebar({ collapsed = false }: SidebarProps) {
   }, [menuOpen])
 
   // Handle "对话历史" click - navigate to chat page with unified history view
+  // Append timestamp to force React Router to treat it as a new location
   const handleHistoryClick = () => {
-    navigate('/chat')
+    navigate('/chat?t=' + Date.now())
   }
 
   const openPwdModal = () => {
