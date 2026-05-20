@@ -85,9 +85,14 @@ const CHANNEL_FIELDS: Record<string, FieldDef[]> = {
     { key: 'enabled', label: '启用', type: 'boolean' },
   ],
   dingtalk: [
-    { key: 'clientId', label: 'Client ID', type: 'text', required: true },
-    { key: 'clientSecret', label: 'Client Secret', type: 'password', required: true },
+    { key: 'clientId', label: 'Client ID (AppKey)', type: 'text', required: true, hint: '钉钉应用的 AppKey' },
+    { key: 'clientSecret', label: 'Client Secret (AppSecret)', type: 'password', required: true, hint: '钉钉应用的 AppSecret' },
     { key: 'enabled', label: '启用', type: 'boolean' },
+    { key: 'webhookEnabled', label: '使用 Webhook 模式', type: 'boolean', hint: '关闭则使用 Stream 模式' },
+    { key: 'webhookHost', label: 'Webhook 监听地址', type: 'text', hint: '默认 0.0.0.0' },
+    { key: 'webhookPort', label: 'Webhook 端口', type: 'number', hint: '默认 8644' },
+    { key: 'webhookToken', label: '签名 Token', type: 'password', hint: '钉钉后台的签名密钥' },
+    { key: 'webhookSecret', label: '加密 AES Key', type: 'password', hint: '钉钉后台的 EncodingAESKey' },
   ],
 }
 
@@ -145,11 +150,14 @@ export default function Channels() {
     if (!configChannel) return
     setConfigSaving(true)
     try {
+      console.log('[Channels] Saving config:', configChannel, configData)
       await saveChannelConfig(configChannel, configData)
+      console.log('[Channels] Config saved successfully')
       setConfigChannel(null)
       setShowRestartHint(true)
       await fetchStatus()
     } catch (err: any) {
+      console.error('[Channels] Save config failed:', err)
       setError(err?.message || '保存配置失败')
     } finally {
       setConfigSaving(false)

@@ -24,6 +24,11 @@ const envPlatformMap: Record<string, [string, string]> = {
   DINGTALK_CLIENT_ID: ['dingtalk', 'extra.client_id'],
   DINGTALK_CLIENT_SECRET: ['dingtalk', 'extra.client_secret'],
   DINGTALK_APP_KEY: ['dingtalk', 'extra.app_key'],
+  DINGTALK_WEBHOOK_TOKEN: ['dingtalk', 'extra.webhook_token'],
+  DINGTALK_WEBHOOK_SECRET: ['dingtalk', 'extra.webhook_secret'],
+  DINGTALK_WEBHOOK_ENABLED: ['dingtalk', 'extra.webhook_enabled'],
+  DINGTALK_WEBHOOK_HOST: ['dingtalk', 'extra.webhook_host'],
+  DINGTALK_WEBHOOK_PORT: ['dingtalk', 'extra.webhook_port'],
   WECOM_BOT_ID: ['wecom', 'extra.bot_id'],
   WECOM_SECRET: ['wecom', 'extra.secret'],
   WEIXIN_TOKEN: ['weixin', 'token'],
@@ -168,9 +173,11 @@ export async function updateCredentials(ctx: any) {
     }
     for (const [cfgPath, val] of Object.entries(flatValues)) {
       const envVar = envMap[cfgPath]
-      if (!envVar) continue
       if (val === undefined || val === null || val === '') {
-        await saveEnvValue(envVar, '')
+        // 删除值：先处理 env，再处理 config
+        if (envVar) {
+          await saveEnvValue(envVar, '')
+        }
         const parts = cfgPath.split('.')
         let obj: any = config.platforms?.[platform]
         if (obj) {
@@ -185,7 +192,21 @@ export async function updateCredentials(ctx: any) {
           configChanged = true
         }
       } else {
-        await saveEnvValue(envVar, String(val))
+        // 设置值：更新 env（如果有映射），同时始终更新 config.yaml
+        if (envVar) {
+          await saveEnvValue(envVar, String(val))
+        }
+        // 直接写入 config.yaml（处理不在 envMap 中的字段）
+        if (!config.platforms) config.platforms = {}
+        if (!config.platforms[platform]) config.platforms[platform] = {}
+        const parts = cfgPath.split('.')
+        let cur: any = config.platforms[platform]
+        for (let i = 0; i < parts.length - 1; i++) {
+          if (!cur[parts[i]]) cur[parts[i]] = {}
+          cur = cur[parts[i]]
+        }
+        cur[parts[parts.length - 1]] = val
+        configChanged = true
       }
     }
     if (configChanged) { await writeConfig(config) }

@@ -49,11 +49,17 @@ async function waitForGatewayReady(upstream: string, timeoutMs: number = 5000): 
 
 /** Resolve profile name from request */
 function resolveProfile(ctx: Context): string {
-  // Use header/query from request, but fall back to authoritative source if not provided
-  const requestedProfile = ctx.get('x-hermes-profile') || (ctx.query.profile as string)
+  // Priority 1: header/query from request
+  const headerProfile = ctx.get('x-hermes-profile') || (ctx.query.profile as string)
+  if (headerProfile) {
+    return headerProfile
+  }
 
-  if (requestedProfile) {
-    return requestedProfile
+  // Priority 2: extract from URL path like /api/hermes/{profile}/v1/...
+  const path = ctx.path
+  const match = path.match(/^\/api\/hermes\/([a-zA-Z0-9_-]+)\/(v1\/|api\/)/)
+  if (match) {
+    return match[1]
   }
 
   // Fallback: read from authoritative source (active_profile file)
@@ -186,7 +192,19 @@ async function streamSSE(ctx: Context, res: Response, profile: string): Promise<
 export async function proxy(ctx: Context) {
   const profile = resolveProfile(ctx)
   const upstream = resolveUpstream(ctx)
-  const upstreamPath = ctx.path.replace(/^\/api\/hermes\/v1/, '/v1').replace(/^\/api\/hermes/, '/api')
+  // Rewrite paths:
+  //   /api/hermes/{profile}/v1/* → /v1/*  (profile-specific gateway API)
+  //   /api/hermes/{profile}/api/* → /api/*  (profile-specific gateway API)
+  //   /api/hermes/v1/* → /v1/*          (legacy without profile)
+  //   /api/hermes/* → /api/*            (legacy without profile)
+  let upstreamPath = ctx.path
+  if (/^\/api\/hermes\/[a-zA-Z0-9_-]+\/v1\//.test(ctx.path)) {
+    upstreamPath = ctx.path.replace(/^\/api\/hermes\/[a-zA-Z0-9_-]+\/v1\//, '/v1/')
+  } else if (/^\/api\/hermes\/[a-zA-Z0-9_-]+\/api\//.test(ctx.path)) {
+    upstreamPath = ctx.path.replace(/^\/api\/hermes\/[a-zA-Z0-9_-]+\/api\//, '/api/')
+  } else {
+    upstreamPath = ctx.path.replace(/^\/api\/hermes\/v1/, '/v1').replace(/^\/api\/hermes\//, '/api/')
+  }
   const params = new URLSearchParams(ctx.search || '')
   params.delete('token')
   const search = params.toString()
