@@ -113,6 +113,9 @@ export default function SearchableSelect({
                 }}
                 placeholder="搜索模型..."
                 className="flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
               />
             </div>
           </div>
