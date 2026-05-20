@@ -36,3 +36,4 @@ hermes-dependencies.md
 *.sln
 *.sw?
 .superpowers/
+.mcp.json
