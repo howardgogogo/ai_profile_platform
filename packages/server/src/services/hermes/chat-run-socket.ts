@@ -528,7 +528,7 @@ export class ChatRunSocket {
         if (!getSession(session_id)) {
           const previewText = extractTextForPreview(input)
           const preview = previewText.replace(/[\r\n]/g, ' ').substring(0, 100)
-          createSession({ id: session_id, profile, model, title: preview })
+          createSession({ id: session_id, profile, model, title: preview, preview })
         }
 
         // Write user message to local DB immediately
@@ -553,7 +553,7 @@ export class ChatRunSocket {
         if (!getSession(session_id)) {
           const previewText = extractTextForPreview(input)
           const preview = previewText.replace(/[\r\n]/g, ' ').substring(0, 100)
-          createSession({ id: session_id, profile, model, title: preview })
+          createSession({ id: session_id, profile, model, title: preview, preview })
         }
         addMessage({
           session_id,
