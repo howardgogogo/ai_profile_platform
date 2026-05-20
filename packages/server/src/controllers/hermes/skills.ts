@@ -115,9 +115,9 @@ async function scanSkillsDir(skillsDir: string, bundledManifest: Map<string, str
     const subEntries = await readdir(catDir, { withFileTypes: true })
     const subDirs = subEntries.filter(se => se.isDirectory())
 
-    // Priority: SKILL.md at top level → flat skill
+    // Priority: SKILL.md at top level → flat skill (only if not also a category)
     //           DESCRIPTION.md or subdirs (without SKILL.md) → category
-    if (hasSkillMd) {
+    if (hasSkillMd && !(!!hasDesc || subDirs.length > 0)) {
       // Flat skill: has SKILL.md at the top level (two-level pattern)
       // Could also have subdirectories (references/, scripts/, etc.)
       flatSkills.push({
@@ -131,8 +131,6 @@ async function scanSkillsDir(skillsDir: string, bundledManifest: Map<string, str
       categoryDirs.push({ name: dirName, description: catDescription })
     }
   }
-
-  // Build categories with their nested skills
   const categories: any[] = []
 
   for (const cat of categoryDirs) {
