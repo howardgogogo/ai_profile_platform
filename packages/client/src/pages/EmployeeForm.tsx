@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useToast } from '../components/ToastProvider'
+import SearchableSelect from '../components/SearchableSelect'
 import {
   getEmployee,
   updateEmployee,
@@ -1198,31 +1199,20 @@ export default function EmployeeForm() {
               </p>
               <div>
                 <label className="block text-sm font-medium text-text-tertiary mb-1.5">模型</label>
-                <select
+                <SearchableSelect
                   value={formData.model_id || ''}
-                  onChange={e => {
-                    const selectedModel = availableModels.find(m => m.id === e.target.value)
+                  options={availableModels}
+                  onChange={(id, option) => {
                     setFormData(prev => ({
                       ...prev,
-                      provider_name: selectedModel?.provider || '',
-                      model_id: selectedModel?.id || '',
+                      provider_name: option.provider || '',
+                      model_id: id,
                     }))
                   }}
+                  placeholder="选择模型"
                   disabled={!editing}
-                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
-                >
-                  <option value="">选择模型</option>
-                  {availableModels.map(model => (
-                    <option key={model.id} value={model.id}>
-                      {model.name} ({model.provider})
-                    </option>
-                  ))}
-                </select>
-                {availableModels.length === 0 && (
-                  <p className="text-xs text-text-tertiary mt-1.5">
-                    暂无可用模型，请先在系统设置中配置
-                  </p>
-                )}
+                  emptyMessage="暂无可用模型，请先在系统设置中配置"
+                />
               </div>
               <div>
                 <label className="block text-sm font-medium text-text-tertiary mb-1.5">
