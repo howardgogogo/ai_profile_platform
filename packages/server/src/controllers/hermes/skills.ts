@@ -2,6 +2,10 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { join, resolve } from 'path'
 import { createHash } from 'crypto'
 import { execSync } from 'child_process'
+import { createReadStream, createWriteStream, writeFileSync, mkdirSync } from 'fs'
+import { pipeline } from 'stream/promises'
+import { createGunzip } from 'zlib'
+import { randomBytes } from 'crypto'
 import {
   readConfigYaml, writeConfigYaml,
   safeReadFile, extractDescription, listFilesRecursive, getHermesDir,
@@ -400,4 +404,226 @@ export async function listUpstream(ctx: any) {
     ctx.status = 502
     ctx.body = { error: `Failed to fetch skills from upstream: ${err.message}` }
   }
+}
+
+const MAX_UPLOAD_SIZE = 50 * 1024 * 1024 // 50MB
+
+export async function uploadSkill(ctx: any) {
+  const contentType = ctx.get('content-type') || ''
+  if (!contentType.startsWith('multipart/form-data')) {
+    ctx.status = 400
+    ctx.body = { error: 'Expected multipart/form-data' }
+    return
+  }
+  const boundary = '--' + contentType.split('boundary=')[1]
+  if (!boundary || boundary === '--undefined') {
+    ctx.status = 400
+    ctx.body = { error: 'Missing boundary' }
+    return
+  }
+  const chunks: Buffer[] = []
+  let totalSize = 0
+  for await (const chunk of ctx.req) {
+    totalSize += chunk.length
+    if (totalSize > MAX_UPLOAD_SIZE) {
+      ctx.status = 413
+      ctx.body = { error: `File too large (max ${MAX_UPLOAD_SIZE / 1024 / 1024}MB)` }
+      return
+    }
+    chunks.push(chunk)
+  }
+  const raw = Buffer.concat(chunks)
+  const boundaryBuf = Buffer.from(boundary)
+  const parts = splitMultipart(raw, boundaryBuf)
+
+  let fileData: Buffer | null = null
+  let filename = ''
+
+  for (const part of parts) {
+    const headerEnd = part.indexOf(Buffer.from('\r\n\r\n'))
+    if (headerEnd === -1) continue
+    const headerBuf = part.subarray(0, headerEnd)
+    const header = headerBuf.toString('utf-8')
+    const data = part.subarray(headerEnd + 4, part.length - 2)
+    let fn = ''
+    const filenameStarMatch = header.match(/filename\*=UTF-8''(.+)/i)
+    if (filenameStarMatch) { fn = decodeURIComponent(filenameStarMatch[1]) }
+    else {
+      const filenameMatch = header.match(/filename="([^"]+)"/)
+      if (!filenameMatch) continue
+      fn = filenameMatch[1]
+    }
+    filename = fn
+    fileData = data
+    break // only process first file
+  }
+
+  if (!fileData) {
+    ctx.status = 400
+    ctx.body = { error: 'No file found in request' }
+    return
+  }
+
+  if (!filename.endsWith('.zip') && !filename.endsWith('.tar.gz') && !filename.endsWith('.tgz')) {
+    ctx.status = 400
+    ctx.body = { error: 'Only .zip, .tar.gz, and .tgz files are supported' }
+    return
+  }
+
+  const hd = getHermesDir()
+  const skillsDir = join(hd, 'skills')
+  const tmpDir = join(hd, 'tmp')
+  mkdirSync(tmpDir, { recursive: true })
+
+  const tmpName = randomBytes(8).toString('hex') + '-' + filename
+  const tmpPath = join(tmpDir, tmpName)
+
+  let extractDir = ''
+  try {
+    writeFileSync(tmpPath, fileData)
+
+    const isGzip = filename.endsWith('.tar.gz') || filename.endsWith('.tgz')
+    extractDir = join(tmpDir, randomBytes(8).toString('hex'))
+    mkdirSync(extractDir, { recursive: true })
+
+    if (isGzip) {
+      await pipeline(createReadStream(tmpPath), createGunzip(), createWriteStream(join(extractDir, 'archive.tar')))
+    } else {
+      // Extract zip file
+      const { execSync: execSyncFn } = await import('child_process')
+      execSyncFn(`/usr/bin/unzip -o "${tmpPath}" -d "${extractDir}"`, { stdio: 'pipe' })
+    }
+
+    // Find the skill directory inside the archive
+    const archiveEntries = await readdir(extractDir)
+    let skillEntry: string | null = null
+
+    for (const entry of archiveEntries) {
+      if (entry === 'archive.tar') continue
+      const entryPath = join(extractDir, entry)
+      const entryStat = await stat(entryPath)
+      if (entryStat.isDirectory()) {
+        const skillMdPath = join(entryPath, 'SKILL.md')
+        if (await stat(skillMdPath).catch(() => null)) {
+          skillEntry = entry
+          break
+        }
+      } else {
+        if (entry === 'SKILL.md') {
+          skillEntry = '.'
+          break
+        }
+        const skillMdPath = join(extractDir, 'SKILL.md')
+        if (await stat(skillMdPath).catch(() => null)) {
+          skillEntry = '.'
+          break
+        }
+      }
+    }
+
+    // Handle "flat" case where SKILL.md is at archive root (skillEntry = '.')
+    if (!skillEntry) {
+      const rootSkillMd = join(extractDir, 'SKILL.md')
+      if (await stat(rootSkillMd).catch(() => null)) {
+        skillEntry = '.'
+      }
+    }
+
+    // Check top-level archive.tar (gzip case)
+    if (!skillEntry) {
+      const tarPath = join(extractDir, 'archive.tar')
+      try {
+        await stat(tarPath)
+        // Use tar to extract and find skill
+        const { execSync: execSyncFn } = await import('child_process')
+        execSyncFn(`cd "${extractDir}" && tar -xf archive.tar`, { stdio: 'pipe' })
+        const extractedEntries = await readdir(extractDir)
+        for (const entry of extractedEntries) {
+          if (entry === 'archive.tar') continue
+          const skillMdPath = join(extractDir, entry, 'SKILL.md')
+          try {
+            await stat(skillMdPath)
+            skillEntry = entry
+            break
+          } catch { /* not a skill */ }
+        }
+      } catch { /* no archive.tar */ }
+    }
+
+    if (!skillEntry) {
+      ctx.status = 400
+      ctx.body = { error: 'Invalid skill archive: no SKILL.md found' }
+      return
+    }
+
+    const skillSourceDir = join(extractDir, skillEntry)
+    let skillName = skillEntry
+    const isFlat = skillEntry === '.'
+
+    // For flat structure (SKILL.md at archive root), derive name from zip filename
+    if (isFlat) {
+      skillName = filename.replace(/\.(zip|tar\.gz|tgz)$/i, '')
+      // Find a reasonable skill name — use the first meaningful directory or file
+      const entries = await readdir(extractDir)
+      for (const e of entries) {
+        if (e === 'SKILL.md' || e === 'archive.tar') continue
+        const ePath = join(extractDir, e)
+        const eStat = await stat(ePath)
+        if (eStat.isDirectory()) { skillName = e; break }
+      }
+    }
+
+    // Check if skill already exists
+    const existingSkillPath = join(skillsDir, skillName)
+    let targetDir = existingSkillPath
+
+    if (await stat(existingSkillPath).catch(() => null)) {
+      // Backup existing skill
+      const backupDir = join(skillsDir, '.archive', skillName)
+      mkdirSync(join(skillsDir, '.archive'), { recursive: true })
+      const { execSync: execSyncFn } = await import('child_process')
+      execSyncFn(`/bin/mv "${existingSkillPath}" "${backupDir}"`, { stdio: 'pipe' })
+    }
+
+    // Move extracted skill to skills directory
+    const { execSync: execSyncFn } = await import('child_process')
+    if (isFlat) {
+      // Move all contents from extractDir into skillsDir/skillName
+      execSyncFn(`/bin/mv "${extractDir}" "${join(skillsDir, skillName)}"`, { stdio: 'pipe' })
+    } else {
+      execSyncFn(`/bin/mv "${skillSourceDir}" "${skillsDir}/"`, { stdio: 'pipe' })
+    }
+
+    // Read SKILL.md to get skill info
+    const skillMd = await safeReadFile(join(skillsDir, skillName, 'SKILL.md'))
+    const description = skillMd ? extractDescription(skillMd) : ''
+
+    ctx.body = {
+      name: skillName,
+      description,
+      source: 'local',
+      disabled: false,
+    }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: `Failed to upload skill: ${err.message}` }
+  } finally {
+    // Cleanup tmp files
+    try {
+      const { execSync: execSyncFn } = await import('child_process')
+      execSyncFn(`rm -rf "${tmpPath}" "${extractDir}"`, { stdio: 'pipe' })
+    } catch { /* ignore cleanup errors */ }
+  }
+}
+
+function splitMultipart(raw: Buffer, boundary: Buffer): Buffer[] {
+  const parts: Buffer[] = []
+  let start = 0
+  while (true) {
+    const idx = raw.indexOf(boundary, start)
+    if (idx === -1) break
+    if (start > 0) { parts.push(raw.subarray(start + 2, idx)) }
+    start = idx + boundary.length
+  }
+  return parts
 }
