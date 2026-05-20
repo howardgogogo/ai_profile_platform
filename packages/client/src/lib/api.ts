@@ -788,19 +788,17 @@ export interface ModelsResult {
 }
 
 export async function listModels(): Promise<ModelsResult> {
-  // Get providers from platform config endpoint
+  // Get providers and available models from config endpoint
+  // /api/hermes/models/config returns models from PROVIDER_PRESETS as fallback when no API keys configured
   try {
-    const config = await fetchJSON<{ default_model: string; configured_providers: Record<string, any>; profile_models?: ProfileModel[] }>('/api/hermes/models/config')
-    // Get available models from the models list
-    let models: ModelChoice[] = []
-    try {
-      const modelsData = await fetchJSON<{ models: ModelChoice[] }>('/api/hermes/models')
-      models = modelsData.models || []
-    } catch {
-      // Fall back to empty models list
-    }
+    const config = await fetchJSON<{
+      default_model: string;
+      configured_providers: Record<string, any>;
+      models: ModelChoice[];
+      profile_models?: ProfileModel[]
+    }>('/api/hermes/models/config')
     return {
-      models,
+      models: config.models || [],
       configuredModel: config.default_model || '',
       configuredProviders: config.configured_providers || {},
       profileModels: config.profile_models || [],
