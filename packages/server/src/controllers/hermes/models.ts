@@ -241,8 +241,27 @@ export async function getConfigModels(ctx: any) {
 
     const profileModels = getProfileModels()
 
+    // Flatten models from groups
+    let models = groups.flatMap((g: any) => g.models || [])
+
+    // If no custom providers configured, include PROVIDER_PRESETS as available options
+    if (models.length === 0) {
+      const allModels: { id: string; name: string; provider: string }[] = []
+      for (const [providerKey, modelList] of Object.entries(PROVIDER_MODEL_CATALOG)) {
+        const preset = PROVIDER_PRESETS.find(p => p.value === providerKey)
+        if (modelList.length > 0) {
+          allModels.push(...modelList.map(m => ({
+            id: m,
+            name: m,
+            provider: preset?.label || providerKey,
+          })))
+        }
+      }
+      models = allModels
+    }
+
     ctx.body = {
-      models: groups.flatMap((g: any) => g.models || []),
+      models,
       configured_providers: providers,
       default_model: defaultModel,
       profile_models: profileModels,
