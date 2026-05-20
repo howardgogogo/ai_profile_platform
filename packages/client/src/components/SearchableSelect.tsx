@@ -99,7 +99,11 @@ export default function SearchableSelect({
                 ref={inputRef}
                 type="text"
                 value={search}
-                onChange={e => setSearch(e.target.value)}
+                onChange={e => {
+                  e.stopPropagation()
+                  setSearch(e.target.value)
+                }}
+                onKeyDown={e => e.stopPropagation()}
                 placeholder="搜索模型..."
                 className="flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary"
               />
