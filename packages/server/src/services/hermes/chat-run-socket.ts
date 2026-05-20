@@ -194,7 +194,7 @@ export class ChatRunSocket {
   // --- Auth middleware ---
 
   private async authMiddleware(socket: Socket, next: (err?: Error) => void) {
-    const token = socket.handshake.auth?.token as string | undefined
+    const token = (socket.handshake.auth?.token as string | undefined) || (socket.handshake.query?.token as string | undefined)
     if (!process.env.AUTH_DISABLED && process.env.AUTH_DISABLED !== '1') {
       const { getToken } = await import('../auth')
       const serverToken = await getToken()
