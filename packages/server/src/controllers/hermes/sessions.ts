@@ -494,8 +494,8 @@ export async function usageStats(ctx: any) {
     total_cost: hermes.cost,
     total_api_calls: hermes.total_api_calls,
     period_days: days,
-    model_usage: [...modelMap.values()].sort((a, b) => (b.input_tokens + b.output_tokens) - (a.input_tokens + a.output_tokens)),
-    daily_usage: [...dayMap.values()],
+    model_usage: Array.from(modelMap.values()).sort((a, b) => (b.input_tokens + b.output_tokens) - (a.input_tokens + a.output_tokens)),
+    daily_usage: Array.from(dayMap.values()),
   }
 }
 
