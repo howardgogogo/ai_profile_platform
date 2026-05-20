@@ -1162,7 +1162,7 @@ export default function Chat() {
                                 <div className="text-[9px] text-text-tertiary mt-1">
                                   {(() => {
                                     const ts = conv.last_active || conv.started_at
-                                    return ts > 0 ? formatTimeRelative(String(ts * 1000)) : ''
+                                    return ts > 0 ? formatTimeRelative(new Date(ts * 1000).toISOString()) : ''
                                   })()}
                                 </div>
                               </button>
