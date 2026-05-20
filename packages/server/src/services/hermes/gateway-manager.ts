@@ -397,18 +397,20 @@ export class GatewayManager {
         const match = line.match(/^\s+(?:◆)?(.+?)\s+/)
         if (match) profiles.push(match[1])
       }
-      return profiles
+      // 排除 default profile（不在前端用户角色体系中，且与 monica 等共享 8996 端口会冲突）
+      return profiles.filter(p => p !== 'default')
     } catch {
       // CLI 不可用时回退到文件系统扫描
-      const profiles = ['xiaoya']
+      const profiles: string[] = []
       const profilesDir = join(HERMES_BASE, 'profiles')
       if (existsSync(profilesDir)) {
         for (const entry of readdirSync(profilesDir, { withFileTypes: true })) {
-          if (entry.isDirectory() && existsSync(join(profilesDir, entry.name, 'config.yaml'))) {
+          if (entry.isDirectory() && entry.name !== 'default' && existsSync(join(profilesDir, entry.name, 'config.yaml'))) {
             profiles.push(entry.name)
           }
         }
       }
+      if (profiles.length === 0) profiles.push('xiaoya')
       return profiles
     }
   }
