@@ -1,5 +1,6 @@
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
+import { homedir } from 'os'
 import { getProfileDir } from './hermes-profile'
 import { logger } from '../logger'
 
@@ -28,6 +29,11 @@ export interface EmployeeMetadata {
   personality?: string
   skills_preferences?: SkillsPreferences
   mcp_services?: MCPService[]
+  persona_description?: string
+  persona_tone?: string
+  personality_tags?: string[]
+  expertise_domains?: string[]
+  status?: 'draft' | 'published' | 'paused'
 }
 
 function getEmployeeYamlPath(profileName: string): string {
@@ -82,6 +88,34 @@ export function saveEmployeeMetadata(profileName: string, metadata: Partial<Empl
     return true
   } catch (err) {
     logger.error(err, 'Failed to save employee metadata for profile: %s', profileName)
+    return false
+  }
+}
+
+/**
+ * Update skills_preferences in employee.yaml
+ */
+export function updateEmployeeSkills(profileName: string, skillName: string, enabled: boolean): boolean {
+  try {
+    const metadata = getEmployeeMetadata(profileName) || { name: profileName }
+    const prefs = metadata.skills_preferences || { enabled: [], disabled: [] }
+
+    if (enabled) {
+      if (!prefs.enabled.includes(skillName)) {
+        prefs.enabled.push(skillName)
+      }
+      prefs.disabled = prefs.disabled.filter(s => s !== skillName)
+    } else {
+      if (!prefs.disabled.includes(skillName)) {
+        prefs.disabled.push(skillName)
+      }
+      prefs.enabled = prefs.enabled.filter(s => s !== skillName)
+    }
+
+    metadata.skills_preferences = prefs
+    return saveEmployeeMetadata(profileName, metadata)
+  } catch (err) {
+    logger.error(err, 'Failed to update employee skills for profile: %s', profileName)
     return false
   }
 }
@@ -207,7 +241,7 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
 
     // End of multiline
     if (inMultiline) {
-      if (trimmed.startsWith('|') || trimmed === 'skills_preferences:' || trimmed === 'mcp_services:') {
+      if (trimmed.startsWith('|') || trimmed === 'skills_preferences:' || trimmed === 'mcp_services:' || trimmed === 'persona_description:') {
         if (multilineKey) {
           result[multilineKey] = multilineValue.trim()
         }
@@ -314,7 +348,17 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
       let value = trimmed.substring(colonIndex + 1).trim()
 
       // Skip if we're in a nested context
-      if (inSkillsPrefs || inMcpServices) continue
+      if (inSkillsPrefs || inMcpServices) {
+        // Check if this might be a new top-level key (not indented under the current context)
+        // If the key is at the same level as the context start, reset the context
+        if (indent === 0 && !trimmed.startsWith('-')) {
+          inSkillsPrefs = false
+          inMcpServices = false
+          currentObj = null
+        } else {
+          continue
+        }
+      }
 
       if (value === '') {
         currentKey = key
@@ -368,6 +412,23 @@ function stringifyEmployeeYaml(data: EmployeeMetadata): string {
     }
   }
 
+  if (data.persona_description) {
+    lines.push(`persona_description: |`)
+    for (const line of data.persona_description.split('\n')) {
+      lines.push(`  ${line}`)
+    }
+  }
+
+  if (data.persona_tone) lines.push(`persona_tone: "${data.persona_tone}"`)
+
+  if (data.personality_tags && data.personality_tags.length > 0) {
+    lines.push(`personality_tags: [${data.personality_tags.map(k => `"${k}"`).join(', ')}]`)
+  }
+
+  if (data.expertise_domains && data.expertise_domains.length > 0) {
+    lines.push(`expertise_domains: [${data.expertise_domains.map(k => `"${k}"`).join(', ')}]`)
+  }
+
   if (data.skills_preferences) {
     lines.push(`skills_preferences:`)
     if (data.skills_preferences.enabled && data.skills_preferences.enabled.length > 0) {
@@ -396,5 +457,202 @@ function stringifyEmployeeYaml(data: EmployeeMetadata): string {
     }
   }
 
+  if (data.status) lines.push(`status: "${data.status}"`)
+
   return lines.join('\n')
+}
+
+/**
+ * Get the SOUL.md path for a profile
+ */
+export function getSoulMdPath(profileName: string): string {
+  const profileDir = getProfileDir(profileName)
+  return join(profileDir, 'SOUL.md')
+}
+
+/**
+ * Generate SOUL.md content from employee metadata
+ */
+function generateSoulMdContent(metadata: EmployeeMetadata): string {
+  const sections: string[] = []
+
+  sections.push(`# AI Employee - ${metadata.alias || metadata.name}`)
+
+  if (metadata.role) {
+    sections.push(`\n## 角色\n${metadata.role}`)
+  }
+
+  if (metadata.description) {
+    sections.push(`\n## 简介\n${metadata.description}`)
+  }
+
+  if (metadata.personality) {
+    sections.push(`\n## 人格描述\n${metadata.personality}`)
+  }
+
+  if (metadata.persona_description) {
+    sections.push(`\n## 人格详细描述\n${metadata.persona_description}`)
+  }
+
+  if (metadata.persona_tone) {
+    sections.push(`\n## 沟通风格\n${metadata.persona_tone}`)
+  }
+
+  if (metadata.personality_tags && metadata.personality_tags.length > 0) {
+    sections.push(`\n## 性格标签\n${metadata.personality_tags.join('、')}`)
+  }
+
+  if (metadata.expertise_domains && metadata.expertise_domains.length > 0) {
+    sections.push(`\n## 擅长领域\n${metadata.expertise_domains.join('、')}`)
+  }
+
+  if (metadata.skills_preferences?.enabled && metadata.skills_preferences.enabled.length > 0) {
+    sections.push(`\n## 技能偏好\n${metadata.skills_preferences.enabled.join('、')}`)
+  }
+
+  return sections.join('\n')
+}
+
+/**
+ * Sync employee metadata to SOUL.md for Hermes Agent to read
+ */
+export function syncSoulMd(profileName: string): boolean {
+  try {
+    const metadata = getEmployeeMetadata(profileName)
+    if (!metadata) {
+      logger.warn('No employee metadata found for profile: %s, skipping SOUL.md sync', profileName)
+      return false
+    }
+
+    const soulMdPath = getSoulMdPath(profileName)
+    const content = generateSoulMdContent(metadata)
+    writeFileSync(soulMdPath, content, 'utf-8')
+    logger.info('Synced employee metadata to SOUL.md for profile: %s', profileName)
+    return true
+  } catch (err) {
+    logger.error(err, 'Failed to sync SOUL.md for profile: %s', profileName)
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Skill management - copy skills to profile skills directory
+// ---------------------------------------------------------------------------
+
+const SKILLS_DIR = join(homedir(), '.hermes', 'skills')
+
+function copyDirSync(src: string, dest: string): void {
+  const fs = require('fs')
+  fs.mkdirSync(dest, { recursive: true })
+  const entries = fs.readdirSync(src, { withFileTypes: true })
+  for (const entry of entries) {
+    const srcPath = join(src, entry.name)
+    const destPath = join(dest, entry.name)
+    if (entry.isDirectory()) {
+      copyDirSync(srcPath, destPath)
+    } else {
+      fs.copyFileSync(srcPath, destPath)
+    }
+  }
+}
+
+function removeDirSync(dir: string): void {
+  const fs = require('fs')
+  if (!fs.existsSync(dir)) return
+  const entries = fs.readdirSync(dir, { withFileTypes: true })
+  for (const entry of entries) {
+    const entryPath = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      removeDirSync(entryPath)
+    } else {
+      fs.unlinkSync(entryPath)
+    }
+  }
+  fs.rmdirSync(dir)
+}
+
+/**
+ * Copy a skill from global skills directory to profile's skills directory
+ */
+export function copySkillToProfile(profileName: string, skillName: string): boolean {
+  try {
+    const profileDir = getProfileDir(profileName)
+    const destDir = join(profileDir, 'skills', skillName)
+
+    // If skill already exists in profile, skip copying
+    if (existsSync(destDir)) {
+      logger.info('Skill "%s" already exists in profile "%s", skipping copy', skillName, profileName)
+      return true
+    }
+
+    let srcDir = join(SKILLS_DIR, skillName)
+
+    // Handle sub-skills: apple-notes is under apple/ directory
+    // If skillName is not a direct directory, check if it's a subdirectory of a parent skill
+    if (!existsSync(srcDir)) {
+      // Check if this is a sub-skill (e.g., apple-notes under apple/)
+      // skillName = "apple-notes" → parent = "apple", subSkill = "apple-notes"
+      const dashIdx = skillName.indexOf('-')
+      const skillParent = dashIdx > 0 ? skillName.substring(0, dashIdx) : ''
+      const parentSrc = join(SKILLS_DIR, skillParent)
+
+      if (skillParent && existsSync(parentSrc)) {
+        // The sub-skill path is parentSrc/skillName (e.g., /root/.hermes/skills/apple/apple-notes)
+        const subSkillDir = join(parentSrc, skillName)
+
+        if (existsSync(subSkillDir)) {
+          // Copy the parent skill directory (which contains the sub-skill)
+          srcDir = parentSrc
+          logger.info('Copying parent skill "%s" (includes sub-skill "%s")', skillParent, skillName)
+        } else {
+          logger.warn('Skill not found in global skills dir: %s', skillName)
+          return false
+        }
+      } else {
+        // Try to find the skill as a subdirectory of any parent
+        const entries = require('fs').readdirSync(SKILLS_DIR)
+        for (const entry of entries) {
+          const parentPath = join(SKILLS_DIR, entry)
+          const subSkillPath = join(parentPath, skillName)
+          if (existsSync(subSkillPath)) {
+            srcDir = parentPath
+            logger.info('Found skill "%s" as subdirectory of "%s"', skillName, entry)
+            break
+          }
+        }
+
+        if (!existsSync(srcDir) || srcDir === join(SKILLS_DIR, skillName)) {
+          // srcDir wasn't updated - skill not found
+          logger.warn('Skill not found in global skills dir: %s', skillName)
+          return false
+        }
+      }
+    }
+
+    copyDirSync(srcDir, destDir)
+    logger.info('Copied skill "%s" to profile "%s"', skillName, profileName)
+    return true
+  } catch (err) {
+    logger.error(err, 'Failed to copy skill to profile: %s / %s', profileName, skillName)
+    return false
+  }
+}
+
+/**
+ * Remove a skill from profile's skills directory
+ */
+export function removeSkillFromProfile(profileName: string, skillName: string): boolean {
+  try {
+    const profileDir = getProfileDir(profileName)
+    const skillDir = join(profileDir, 'skills', skillName)
+
+    if (existsSync(skillDir)) {
+      removeDirSync(skillDir)
+      logger.info('Removed skill "%s" from profile "%s"', skillName, profileName)
+    }
+    return true
+  } catch (err) {
+    logger.error(err, 'Failed to remove skill from profile: %s / %s', profileName, skillName)
+    return false
+  }
 }

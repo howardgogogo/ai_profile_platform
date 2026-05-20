@@ -145,20 +145,37 @@ export function isLoggedIn(): boolean {
 import { io, Socket } from 'socket.io-client'
 
 let chatSocket: Socket | null = null
+let currentSocketProfile: string | null = null
 
 export function getChatSocket(): Socket | null {
   return chatSocket
 }
 
-export function connectChatSocket(): Socket | null {
+export function getCurrentSocketProfile(): string | null {
+  return currentSocketProfile
+}
+
+export function connectChatSocket(profile?: string): Socket | null {
   const token = getAccessToken()
   if (!token) return null
 
+  // If profile changed, disconnect old socket and reconnect with new profile
+  if (chatSocket && profile !== currentSocketProfile) {
+    chatSocket.disconnect()
+    chatSocket = null
+    currentSocketProfile = null
+  }
+
   if (!chatSocket) {
+    currentSocketProfile = profile || null
     chatSocket = io('/', {
       auth: { token },
       path: '/socket.io',
       transports: ['websocket', 'polling'],
+      query: {
+        ...(profile ? { profile } : {}),
+        token,
+      },
     })
   }
   return chatSocket
@@ -168,6 +185,7 @@ export function disconnectChatSocket(): void {
   if (chatSocket) {
     chatSocket.disconnect()
     chatSocket = null
+    currentSocketProfile = null
   }
 }
 
@@ -435,9 +453,10 @@ export async function updateSessionTitle(
 export async function sendChatMessage(
   sessionKey: string,
   message: string,
+  profile?: string,
 ): Promise<{ ok: boolean; runId: string | null }> {
   return new Promise((resolve, reject) => {
-    const socket = connectChatSocket()
+    const socket = connectChatSocket(profile)
     if (!socket) {
       reject(new Error('Not connected to chat server'))
       return
@@ -466,6 +485,7 @@ export async function sendChatMessage(
     const cleanup = () => {
       socket.off('run.started', onStarted)
       socket.off('run.error', onError)
+      socket.off('run.failed', onError)
     }
 
     socket.emit('run', {
@@ -475,6 +495,7 @@ export async function sendChatMessage(
 
     socket.on('run.started', onStarted)
     socket.on('run.error', onError)
+    socket.on('run.failed', onError)
 
     // Timeout after 30 seconds
     setTimeout(() => {
@@ -572,7 +593,7 @@ export async function uploadSkillZip(file: File): Promise<Skill> {
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(`${API_URL}/api/skills/upload`, {
+  const res = await fetch(`${API_URL}/api/hermes/skills/upload`, {
     method: 'POST',
     headers,
     body: formData,
@@ -1082,6 +1103,11 @@ export interface AIEmployee {
     tone: string
     expertise: string[]
   }
+  // Flat fields for EmployeeForm (persona tab)
+  persona_description?: string
+  persona_tone?: string
+  personality_tags?: string[]
+  expertise_domains?: string[]
   status: string
   is_core: boolean
   skills?: Array<{ name: string; enabled: boolean }>
@@ -1108,6 +1134,11 @@ interface HermesProfile {
   skills_preferences: { enabled: string[]; disabled: string[] }
   mcp_services: Array<{ name: string; endpoint: string; enabled: boolean; auth_token: string }>
   active: boolean
+  persona_description?: string
+  persona_tone?: string
+  personality_tags?: string[]
+  expertise_domains?: string[]
+  status?: 'draft' | 'published' | 'paused'
 }
 
 function profileToEmployee(p: HermesProfile): AIEmployee {
@@ -1118,13 +1149,17 @@ function profileToEmployee(p: HermesProfile): AIEmployee {
     avatar: p.avatar || '',
     emoji: '',
     bio: p.description || '',
+    // Flat fields for EmployeeForm.setFormData (persona tab)
+    persona_description: p.persona_description || p.description || '',
+    persona_tone: p.persona_tone || '',
+    // Nested persona object for other consumers
     persona: {
-      description: p.description || '',
-      personality: p.personality ? [p.personality] : [],
-      tone: '',
-      expertise: p.keywords || [],
+      description: p.persona_description || p.description || '',
+      personality: p.personality_tags || (p.personality ? [p.personality] : []),
+      tone: p.persona_tone || '',
+      expertise: p.expertise_domains || p.keywords || [],
     },
-    status: p.active ? 'active' : 'inactive',
+    status: p.status || 'draft',
     is_core: false,
     skills: p.skills_preferences?.enabled.map(name => ({ name, enabled: true })) || [],
   }
@@ -1151,7 +1186,7 @@ export async function createEmployee(data: {
 }): Promise<{ id: string; name: string; message: string }> {
   return fetchJSON<{ id: string; name: string; message: string }>('/api/hermes/profiles', {
     method: 'POST',
-    body: JSON.stringify({ name: data.id, alias: data.name, model: 'MiniMax-M2.7' }),
+    body: JSON.stringify({ name: data.id, alias: data.name, model: 'MiniMax-M2.7', status: data.status || 'draft' }),
   })
 }
 

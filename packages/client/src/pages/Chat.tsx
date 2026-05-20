@@ -269,8 +269,10 @@ export default function Chat() {
   const loadEmployeesCatalog = useCallback(async () => {
     try {
       const result = await listEmployees()
+      // Only show published employees for new sessions
+      const publishedEmployees = result.employees.filter((emp: any) => emp.status === 'published')
       // Transform API response to AIEmployee format (same as loadEmployees)
-      const employeeList = result.employees.map((emp: any) => ({
+      const employeeList = publishedEmployees.map((emp: any) => ({
         id: emp.id,
         name: emp.name,
         role: emp.role,
@@ -702,21 +704,15 @@ export default function Chat() {
 
       setStreamingText('')
 
-      // Check if this is an AI employee session
       const sessionKey = activeSessionKey || activeSessionKeyRef.current
-      const isEmployeeSession = sessionKey?.startsWith('agent:') || false
 
       const baselineAssistantCount = messages.filter(msg => msg.role === 'assistant').length
       if (sessionKey) registerPendingSession(sessionKey, baselineAssistantCount)
 
-      if (isEmployeeSession && sessionKey) {
-        // For Hermes/Employee sessions, send via Socket.IO
-        await sendChatMessage(sessionKey, finalMessage)
-        // Messages will be updated via Socket.IO events
-      } else if (sessionKey) {
-        // For Hermes sessions, send via Socket.IO
-        await sendChatMessage(sessionKey, finalMessage)
-        // waitForResponse via Socket.IO events
+      if (sessionKey) {
+        const agentId = getAgentIdFromKey(sessionKey)
+        const profile = agentId === 'main' ? undefined : agentId
+        await sendChatMessage(sessionKey, finalMessage, profile)
       }
     } catch (err: any) {
       const sessionKey = activeSessionKey || activeSessionKeyRef.current
@@ -733,7 +729,10 @@ export default function Chat() {
     const token = getAccessToken()
     if (!token) return
 
-    const socket = connectChatSocket()
+    // Extract profile (employeeId) from active session for multi-gateway routing
+    const agentId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : 'main'
+    const profile = agentId === 'main' ? undefined : agentId
+    const socket = connectChatSocket(profile)
     if (!socket) return
 
     const handleRunStarted = (data: any) => {
@@ -747,9 +746,10 @@ export default function Chat() {
     const handleMessageDelta = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
-      if (data.delta?.content) {
+      const delta = typeof data.delta === 'string' ? data.delta : data.delta?.content
+      if (delta) {
         const currentText = targetTextRef.current || ''
-        targetTextRef.current = currentText + data.delta.content
+        targetTextRef.current = currentText + delta
         setStreamingText(targetTextRef.current)
       }
     }
@@ -794,6 +794,7 @@ export default function Chat() {
     socket.on('message.delta', handleMessageDelta)
     socket.on('run.completed', handleRunCompleted)
     socket.on('run.error', handleRunError)
+    socket.on('run.failed', handleRunError)
     socket.on('run.queued', handleRunQueued)
 
     return () => {
@@ -803,9 +804,10 @@ export default function Chat() {
       socket.off('message.delta', handleMessageDelta)
       socket.off('run.completed', handleRunCompleted)
       socket.off('run.error', handleRunError)
+      socket.off('run.failed', handleRunError)
       socket.off('run.queued', handleRunQueued)
     }
-  }, [])
+  }, [activeSessionKey])
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (showSlashMenu && filteredSlashCommands.length > 0) {

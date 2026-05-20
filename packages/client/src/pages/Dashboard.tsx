@@ -46,7 +46,11 @@ export default function Dashboard() {
     listEmployees()
       .then(data => {
         if (data.employees && data.employees.length > 0) {
-          setEmployees(data.employees.map(adaptEmployee))
+          // Only show published employees in the carousel
+          const publishedEmployees = data.employees
+            .filter(emp => emp.status === 'published')
+            .map(adaptEmployee)
+          setEmployees(publishedEmployees)
         }
       })
       .catch(console.error)

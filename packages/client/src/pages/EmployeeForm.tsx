@@ -18,6 +18,7 @@ import {
   FileText,
   Trash2,
 } from 'lucide-react'
+import { useToast } from '../components/ToastProvider'
 import {
   getEmployee,
   updateEmployee,
@@ -59,6 +60,7 @@ interface Skill {
   description: string
   icon: string
   enabled?: boolean
+  disabled?: boolean
 }
 
 interface MCPServer {
@@ -102,6 +104,7 @@ interface EmployeeFormData {
   personality: string
   expertise: string
   is_core: boolean
+  status: string
   provider_name: string
   model_id: string
   token_budget: string
@@ -111,6 +114,7 @@ export default function EmployeeForm() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const isEditMode = !!id
+  const { showToast } = useToast()
 
   const [loading, setLoading] = useState(isEditMode)
   const [saving, setSaving] = useState(false)
@@ -135,6 +139,7 @@ export default function EmployeeForm() {
     personality: '',
     expertise: '',
     is_core: false,
+    status: 'draft',
     provider_name: '',
     model_id: '',
     token_budget: '',
@@ -174,12 +179,14 @@ export default function EmployeeForm() {
       // Each API call is independent so one failure doesn't block others
       listSkills()
         .then(skillsData => {
+          // Filter out globally disabled skills (unless already assigned to this employee)
           setSkills((skillsData || []).map((s: any) => ({
             id: s.name,
             name: s.name,
             description: s.description || '',
             icon: 'wrench',
             enabled: false,
+            disabled: s.disabled === true,
           })))
         })
         .catch(err => console.error('Failed to load skills:', err))
@@ -223,11 +230,12 @@ export default function EmployeeForm() {
           avatar: empData.avatar || '',
           emoji: empData.emoji || '',
           bio: empData.bio || '',
-          persona_description: empData.persona?.description || '',
-          persona_tone: empData.persona?.tone || '随和',
-          personality: empData.persona?.personality?.join(', ') || '',
-          expertise: empData.persona?.expertise?.join(', ') || '',
+          persona_description: empData.persona_description || '',
+          persona_tone: empData.persona_tone || '随和',
+          personality: (empData.personality_tags || []).join(', '),
+          expertise: (empData.expertise_domains || []).join(', '),
           is_core: empData.is_core || false,
+          status: empData.status || 'draft',
           provider_name: modelData.provider_name || '',
           model_id: modelData.model_id || '',
           token_budget: modelData.token_budget?.toString() || '',
@@ -235,13 +243,16 @@ export default function EmployeeForm() {
 
         // Map skills with enabled status
         const empSkillNames = new Set((empData as any).skills?.map((s: any) => s.name) || [])
-        const mappedSkills = (skillsData || []).map((s: any) => ({
-          id: s.name,
-          name: s.name,
-          description: s.description || '',
-          icon: 'wrench',
-          enabled: empSkillNames.has(s.name),
-        }))
+        // Keep skills that are: 1) not globally disabled, OR 2) already assigned to this employee
+        const mappedSkills = (skillsData || [])
+          .filter((s: any) => s.disabled !== true || empSkillNames.has(s.name))
+          .map((s: any) => ({
+            id: s.name,
+            name: s.name,
+            description: s.description || '',
+            icon: 'wrench',
+            enabled: empSkillNames.has(s.name),
+          }))
         setSkills(mappedSkills)
         setSelectedSkills(new Set((empData as any).skills?.map((s: any) => s.name) || []))
 
@@ -359,10 +370,10 @@ export default function EmployeeForm() {
         },
       }))
       setConfiguringChannel(null)
-      alert('保存成功！')
+      showToast({ message: '保存成功！', type: 'success' })
     } catch (err) {
       console.error('Failed to save channel config:', err)
-      alert('保存失败')
+      showToast({ message: '保存失败', type: 'error' })
     } finally {
       setConfigSaving(false)
     }
@@ -399,7 +410,7 @@ export default function EmployeeForm() {
       setKnowledgeFiles(knowledgeData.files || [])
     } catch (err) {
       console.error('Failed to upload file:', err)
-      alert('上传失败，请稍后重试')
+      showToast({ message: '上传失败，请稍后重试', type: 'error' })
     } finally {
       setUploading(false)
       e.target.value = ''
@@ -432,10 +443,10 @@ export default function EmployeeForm() {
 
       const result = await res.json()
       setFormData(prev => ({ ...prev, avatar: result.avatar_url }))
-      alert('头像上传成功！')
+      showToast({ message: '头像上传成功！', type: 'success' })
     } catch (err) {
       console.error('Failed to upload avatar:', err)
-      alert('上传失败：' + (err as Error).message)
+      showToast({ message: '上传失败：' + (err as Error).message, type: 'error' })
     } finally {
       setUploadingAvatar(false)
       e.target.value = ''
@@ -456,7 +467,7 @@ export default function EmployeeForm() {
       setKnowledgeFiles(prev => prev.filter(f => f.id !== fileId))
     } catch (err) {
       console.error('Failed to delete file:', err)
-      alert('删除失败，请稍后重试')
+      showToast({ message: '删除失败，请稍后重试', type: 'error' })
     }
   }
 
@@ -471,7 +482,7 @@ export default function EmployeeForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formData.id || !formData.name || !formData.role) {
-      alert('请填写必填项：ID、姓名、角色')
+      showToast({ message: '请填写必填项：ID、姓名、角色', type: 'error' })
       return
     }
 
@@ -500,6 +511,7 @@ export default function EmployeeForm() {
           persona_personality: data.persona_personality,
           persona_expertise: data.persona_expertise,
           is_core: data.is_core,
+          status: data.status,
         })
         employeeId = id
 
@@ -519,10 +531,11 @@ export default function EmployeeForm() {
         const existingBindings = new Map(bindings.bindings.map(b => [b.server_id, b.id]))
 
         for (const server of mcpServers) {
-          if (selectedMcpServers.has(server.id) && !existingBindings.has(server.id)) {
-            await bindEmployeeToMCP(id, server.id)
-          } else if (!selectedMcpServers.has(server.id) && existingBindings.has(server.id)) {
-            await unbindEmployeeFromMCP(id, existingBindings.get(server.id)!)
+          const serverName = server.name
+          if (selectedMcpServers.has(serverName) && !existingBindings.has(serverName)) {
+            await bindEmployeeToMCP(id, serverName)
+          } else if (!selectedMcpServers.has(serverName) && existingBindings.has(serverName)) {
+            await unbindEmployeeFromMCP(id, existingBindings.get(serverName)!)
           }
         }
 
@@ -536,7 +549,7 @@ export default function EmployeeForm() {
         }
 
         setEditing(false)
-        alert('保存成功！')
+        showToast({ message: '保存成功！', type: 'success' })
       } else {
         // Create new employee
         const result = await createEmployee(data)
@@ -562,16 +575,16 @@ export default function EmployeeForm() {
         }
 
         // Bind MCP servers
-        for (const serverId of selectedMcpServers) {
+        for (const serverName of selectedMcpServers) {
           try {
             await fetchJSON(`/api/mcp/employees/${employeeId}/bindings`, {
               method: 'POST',
               headers,
-              body: JSON.stringify({ server_id: serverId }),
+              body: JSON.stringify({ server_id: serverName }),
             })
           } catch (err: any) {
-            console.error('Failed to bind MCP server:', serverId, err)
-            errors.push(`MCP ${serverId} 绑定失败`)
+            console.error('Failed to bind MCP server:', serverName, err)
+            errors.push(`MCP ${serverName} 绑定失败`)
           }
         }
 
@@ -604,15 +617,15 @@ export default function EmployeeForm() {
         }
 
         if (errors.length > 0) {
-          alert(`员工创建成功，但以下配置失败：\n${errors.join('\n')}`)
+          showToast({ message: `员工创建成功，但以下配置失败：${errors.join(', ')}`, type: 'error' })
         } else {
-          alert('员工创建成功！')
+          showToast({ message: '员工创建成功！', type: 'success' })
         }
         navigate(`/employees/${employeeId}`)
       }
     } catch (err: any) {
       console.error('Failed to save employee:', err)
-      alert((isEditMode ? '保存' : '创建') + '失败：' + (err.message || '请稍后重试'))
+      showToast({ message: (isEditMode ? '保存' : '创建') + '失败：' + (err.message || '请稍后重试'), type: 'error' })
     } finally {
       setSaving(false)
     }
@@ -886,6 +899,47 @@ export default function EmployeeForm() {
                 </div>
               </div>
               <div className="pt-4 border-t border-border-subtle">
+                <label className="block text-sm font-medium text-text-tertiary mb-2">员工状态</label>
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="status"
+                      value="draft"
+                      checked={formData.status === 'draft'}
+                      onChange={handleChange}
+                      disabled={!editing}
+                      className="w-4 h-4 text-primary border-border-subtle focus:ring-primary/20"
+                    />
+                    <span className="text-sm text-text-primary">待上架</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="status"
+                      value="published"
+                      checked={formData.status === 'published'}
+                      onChange={handleChange}
+                      disabled={!editing}
+                      className="w-4 h-4 text-primary border-border-subtle focus:ring-primary/20"
+                    />
+                    <span className="text-sm text-text-primary">已发布</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="status"
+                      value="paused"
+                      checked={formData.status === 'paused'}
+                      onChange={handleChange}
+                      disabled={!editing}
+                      className="w-4 h-4 text-primary border-border-subtle focus:ring-primary/20"
+                    />
+                    <span className="text-sm text-text-primary">已暂停</span>
+                  </label>
+                </div>
+              </div>
+              <div className="pt-4 border-t border-border-subtle">
                 <label className="flex items-center gap-2 text-sm text-text-secondary">
                   <input
                     type="checkbox"
@@ -988,17 +1042,22 @@ export default function EmployeeForm() {
                           <Wrench size={20} className={selectedSkills.has(skill.id) ? 'text-primary' : 'text-text-tertiary'} />
                         </div>
                         <div>
-                          <h4 className="text-sm font-semibold text-text-primary">{skill.name}</h4>
+                          <h4 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                            {skill.name}
+                            {skill.disabled && (
+                              <span className="text-xs px-1.5 py-0.5 rounded bg-gray-500/10 text-gray-500">全局禁用</span>
+                            )}
+                          </h4>
                           <p className="text-xs text-text-tertiary">{skill.description}</p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => toggleSkill(skill.id)}
-                        disabled={!editing && isEditMode}
+                        disabled={!editing && isEditMode || (skill.disabled && !selectedSkills.has(skill.id))}
                         className={`h-6 w-11 rounded-full transition-colors ${
                           selectedSkills.has(skill.id) ? 'bg-primary' : 'bg-bg-tertiary'
-                        } disabled:opacity-50`}
+                        } disabled:opacity-30`}
                       >
                         <div className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
                           selectedSkills.has(skill.id) ? 'translate-x-5' : 'translate-x-0.5'
@@ -1025,18 +1084,18 @@ export default function EmployeeForm() {
                 <div className="space-y-3">
                   {mcpServers.map(server => (
                     <div
-                      key={server.id}
+                      key={server.name}
                       className={`flex items-center justify-between p-4 rounded-xl border transition-all ${
-                        selectedMcpServers.has(server.id)
+                        selectedMcpServers.has(server.name)
                           ? 'bg-primary/5 border-primary/30'
                           : 'bg-bg-tertiary border-border-subtle'
                       }`}
                     >
                       <div className="flex items-center gap-3 flex-1 min-w-0">
                         <div className={`h-10 w-10 rounded-lg flex items-center justify-center ${
-                          selectedMcpServers.has(server.id) ? 'bg-primary/20' : 'bg-bg-secondary'
+                          selectedMcpServers.has(server.name) ? 'bg-primary/20' : 'bg-bg-secondary'
                         }`}>
-                          <Cpu size={20} className={selectedMcpServers.has(server.id) ? 'text-primary' : 'text-text-tertiary'} />
+                          <Cpu size={20} className={selectedMcpServers.has(server.name) ? 'text-primary' : 'text-text-tertiary'} />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
@@ -1059,14 +1118,14 @@ export default function EmployeeForm() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => toggleMcpServer(server.id)}
+                        onClick={() => toggleMcpServer(server.name)}
                         disabled={!editing && isEditMode}
                         className={`h-6 w-11 rounded-full transition-colors ${
-                          selectedMcpServers.has(server.id) ? 'bg-primary' : 'bg-bg-tertiary'
+                          selectedMcpServers.has(server.name) ? 'bg-primary' : 'bg-bg-tertiary'
                         } disabled:opacity-50`}
                       >
                         <div className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
-                          selectedMcpServers.has(server.id) ? 'translate-x-5' : 'translate-x-0.5'
+                          selectedMcpServers.has(server.name) ? 'translate-x-5' : 'translate-x-0.5'
                         }`} />
                       </button>
                     </div>

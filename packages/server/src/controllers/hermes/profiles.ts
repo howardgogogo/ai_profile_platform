@@ -56,6 +56,11 @@ export async function list(ctx: any) {
         personality: metadata?.personality || '',
         skills_preferences: metadata?.skills_preferences || { enabled: [], disabled: [] },
         mcp_services: metadata?.mcp_services || [],
+        persona_description: metadata?.persona_description || '',
+        persona_tone: metadata?.persona_tone || '',
+        personality_tags: metadata?.personality_tags || [],
+        expertise_domains: metadata?.expertise_domains || [],
+        status: metadata?.status || 'draft',
       }
     })
 
@@ -147,6 +152,10 @@ export async function get(ctx: any) {
       personality: metadata?.personality || '',
       skills_preferences: metadata?.skills_preferences || { enabled: [], disabled: [] },
       mcp_services: metadata?.mcp_services || [],
+      persona_description: metadata?.persona_description || '',
+      persona_tone: metadata?.persona_tone || '',
+      personality_tags: metadata?.personality_tags || [],
+      expertise_domains: metadata?.expertise_domains || [],
     }
     ctx.body = { profile: enrichedProfile }
   } catch (err: any) {

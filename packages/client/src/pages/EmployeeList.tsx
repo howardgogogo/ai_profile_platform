@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Edit, Loader2, Play, Pause, Trash2, Bot } from 'lucide-react'
-import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee } from '../lib/api'
+import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, updateEmployee } from '../lib/api'
 import type { EmployeeContainerInfo } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
 
@@ -108,6 +108,62 @@ export default function EmployeeList() {
     }
   }
 
+  const getEmployeeStatusBadge = (status: string) => {
+    switch (status) {
+      case 'draft':
+        return <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-xs font-medium">待上架</span>
+      case 'published':
+        return <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-medium">已发布</span>
+      case 'paused':
+        return <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 text-xs font-medium">已暂停</span>
+      default:
+        return <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 text-xs font-medium">{status}</span>
+    }
+  }
+
+  const getNextStatus = (currentStatus: string): string => {
+    switch (currentStatus) {
+      case 'draft':
+        return 'published'
+      case 'published':
+        return 'paused'
+      case 'paused':
+        return 'published'
+      default:
+        return 'published'
+    }
+  }
+
+
+  const getStatusToggleTooltip = (status: string) => {
+    switch (status) {
+      case 'draft':
+        return '发布AI员工'
+      case 'published':
+        return '暂停AI员工'
+      case 'paused':
+        return '恢复AI员工'
+      default:
+        return '切换状态'
+    }
+  }
+
+  const handleStatusToggle = async (emp: EmployeeWithContainer) => {
+    const nextStatus = getNextStatus(emp.status)
+    setActionLoading(emp.id)
+    try {
+      await updateEmployee(emp.id, { status: nextStatus })
+      setEmployees(prev => prev.map(e =>
+        e.id === emp.id ? { ...e, status: nextStatus } : e
+      ))
+    } catch (err) {
+      console.error('Failed to update employee status:', err)
+      alert(`状态更新失败：${err}`)
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
   const getStatusBadge = (status: string | null) => {
     if (!status || status === 'none') {
       return <span className="px-2.5 py-1 rounded-full bg-bg-tertiary text-text-tertiary text-xs font-medium">未创建</span>
@@ -191,13 +247,13 @@ export default function EmployeeList() {
               </div>
             </div>
 
-            {/* Container Status & Actions */}
+            {/* Employee Status & Actions */}
             <div className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-bg-tertiary mb-3 border border-border-subtle">
               <div className="flex items-center gap-2">
                 {emp.containerLoading ? (
                   <Loader2 size={12} className="animate-spin text-text-tertiary" />
                 ) : (
-                  getStatusBadge(emp.containerInfo?.status || null)
+                  getEmployeeStatusBadge(emp.status || 'draft')
                 )}
               </div>
               <div className="flex items-center gap-1">
@@ -205,33 +261,29 @@ export default function EmployeeList() {
                   <Loader2 size={13} className="animate-spin text-text-tertiary" />
                 ) : (
                   <>
-                    {emp.containerInfo?.status === 'running' ? (
-                      <button
-                        onClick={() => handleContainerAction(emp.id, 'pause')}
-                        className="p-1.5 rounded hover:bg-warning-bg text-warning transition-all cursor-pointer"
-                        title="暂停容器"
-                      >
-                        <Pause size={14} />
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleContainerAction(emp.id, 'start')}
-                        className="p-1.5 rounded hover:bg-success-bg text-success transition-all cursor-pointer"
-                        title="启动容器"
-                      >
-                        <Play size={14} />
-                      </button>
-                    )}
+                    <button
+                      onClick={() => handleStatusToggle(emp)}
+                      className="p-1.5 rounded hover:bg-bg-secondary text-primary transition-all cursor-pointer"
+                      title={getStatusToggleTooltip(emp.status || 'draft')}
+                    >
+                      {emp.status === 'published' ? (
+                        <Pause size={14} className="text-amber-500" />
+                      ) : emp.status === 'paused' ? (
+                        <Play size={14} className="text-success" />
+                      ) : (
+                        <Play size={14} className="text-success" />
+                      )}
+                    </button>
                     <button
                       onClick={() => navigate(`/employees/${emp.id}`)}
-                      className="p-1.5 rounded hover:bg-primary-light-bg text-primary transition-all cursor-pointer"
+                      className="p-1.5 rounded hover:bg-bg-secondary text-primary transition-all cursor-pointer"
                       title="编辑员工"
                     >
                       <Edit size={14} />
                     </button>
                     <button
                       onClick={() => setDeleteTarget(emp.id)}
-                      className="p-1.5 rounded hover:bg-error-bg text-error transition-all cursor-pointer"
+                      className="p-1.5 rounded hover:bg-bg-secondary text-error transition-all cursor-pointer"
                       title="删除员工"
                     >
                       <Trash2 size={14} />

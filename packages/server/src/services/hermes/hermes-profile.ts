@@ -1,6 +1,6 @@
 import { resolve, join } from 'path'
 import { homedir } from 'os'
-import { readFileSync, existsSync } from 'fs'
+import { readFileSync, existsSync, readdirSync, statSync } from 'fs'
 
 const HERMES_BASE = process.env.HERMES_HOME || resolve(homedir(), '.hermes')
 
@@ -57,11 +57,47 @@ export function getActiveProfileName(): string {
 
 /**
  * Get profile directory by name.
- * xiaoya → ~/.hermes/
- * other   → ~/.hermes/profiles/{name}/
+ * All profiles → ~/.hermes/profiles/{name}/
  */
 export function getProfileDir(name: string): string {
-  if (!name || name === 'xiaoya') return HERMES_BASE
   const dir = join(HERMES_BASE, 'profiles', name)
   return existsSync(dir) ? dir : HERMES_BASE
+}
+
+/**
+ * Get all profile names (excluding xiaoya which is the default at root).
+ */
+export function getAllProfileNames(): string[] {
+  const profilesDir = join(HERMES_BASE, 'profiles')
+  if (!existsSync(profilesDir)) return []
+  return readdirSync(profilesDir).filter(f => {
+    try {
+      return statSync(join(profilesDir, f)).isDirectory()
+    } catch { return false }
+  })
+}
+
+/**
+ * Get all profile config paths (including xiaoya at root).
+ */
+export function getAllProfileConfigs(): Array<{ name: string; path: string }> {
+  const result: Array<{ name: string; path: string }> = []
+  // xiaoya is the default profile at root
+  const xiaoyaConfig = join(HERMES_BASE, 'config.yaml')
+  if (existsSync(xiaoyaConfig)) {
+    result.push({ name: 'xiaoya', path: xiaoyaConfig })
+  }
+  // other profiles under profiles/
+  const profilesDir = join(HERMES_BASE, 'profiles')
+  if (existsSync(profilesDir)) {
+    for (const name of readdirSync(profilesDir)) {
+      const profilePath = join(profilesDir, name)
+      if (!statSync(profilePath).isDirectory()) continue
+      const configPath = join(profilePath, 'config.yaml')
+      if (existsSync(configPath)) {
+        result.push({ name, path: configPath })
+      }
+    }
+  }
+  return result
 }

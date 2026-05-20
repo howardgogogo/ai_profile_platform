@@ -1,4 +1,4 @@
-import { getEmployeeMetadata, saveEmployeeMetadata, deleteEmployeeMetadata, getAvatarRelativePath, saveAvatar, EmployeeMetadata, MCPService } from '../../services/hermes/employee-service'
+import { getEmployeeMetadata, saveEmployeeMetadata, deleteEmployeeMetadata, getAvatarRelativePath, saveAvatar, syncSoulMd, EmployeeMetadata, MCPService } from '../../services/hermes/employee-service'
 import { getProfileDir } from '../../services/hermes/hermes-profile'
 import { existsSync, createReadStream } from 'fs'
 import { join } from 'path'
@@ -39,6 +39,11 @@ export async function list(ctx: any) {
           personality: metadata?.personality || '',
           skills_preferences: metadata?.skills_preferences || { enabled: [], disabled: [] },
           mcp_services: metadata?.mcp_services || [],
+          persona_description: metadata?.persona_description || '',
+          persona_tone: metadata?.persona_tone || '',
+          personality_tags: metadata?.personality_tags || [],
+          expertise_domains: metadata?.expertise_domains || [],
+          status: metadata?.status || 'draft',
         }
       })
       .filter(employee => employee.alias) // Only show profiles that have been configured as employees
@@ -77,6 +82,11 @@ export async function get(ctx: any) {
         personality: metadata?.personality || '',
         skills_preferences: metadata?.skills_preferences || { enabled: [], disabled: [] },
         mcp_services: metadata?.mcp_services || [],
+        persona_description: metadata?.persona_description || '',
+        persona_tone: metadata?.persona_tone || '',
+        personality_tags: metadata?.personality_tags || [],
+        expertise_domains: metadata?.expertise_domains || [],
+        status: metadata?.status || 'draft',
       },
     }
   } catch (err: any) {
@@ -109,11 +119,23 @@ export async function update(ctx: any) {
     if (body.description !== undefined) metadata.description = body.description
     if (body.keywords !== undefined) metadata.keywords = body.keywords
     if (body.personality !== undefined) metadata.personality = body.personality
+    if (body.persona_description !== undefined) metadata.persona_description = body.persona_description
+    if (body.persona_tone !== undefined) metadata.persona_tone = body.persona_tone
+    if (body.personality_tags !== undefined) metadata.personality_tags = Array.isArray(body.personality_tags) ? body.personality_tags : String(body.personality_tags).split(',').map((s: string) => s.trim()).filter(Boolean)
+    if (body.expertise_domains !== undefined) metadata.expertise_domains = Array.isArray(body.expertise_domains) ? body.expertise_domains : String(body.expertise_domains).split(',').map((s: string) => s.trim()).filter(Boolean)
+    // Handle frontend field names (persona_personality, persona_expertise split from comma-separated strings)
+    const bodyAny = body as any
+    if (bodyAny.bio !== undefined) metadata.description = bodyAny.bio  // bio from client -> description in metadata
+    if (bodyAny.persona_personality !== undefined) metadata.personality_tags = Array.isArray(bodyAny.persona_personality) ? bodyAny.persona_personality : String(bodyAny.persona_personality).split(',').map((s: string) => s.trim()).filter(Boolean)
+    if (bodyAny.persona_expertise !== undefined) metadata.expertise_domains = Array.isArray(bodyAny.persona_expertise) ? bodyAny.persona_expertise : String(bodyAny.persona_expertise).split(',').map((s: string) => s.trim()).filter(Boolean)
     if (body.skills_preferences !== undefined) metadata.skills_preferences = body.skills_preferences
     if (body.mcp_services !== undefined) metadata.mcp_services = body.mcp_services
+    if (body.status !== undefined) metadata.status = body.status
 
     const ok = saveEmployeeMetadata(name, metadata)
     if (ok) {
+      // Sync to SOUL.md so Hermes Agent can read the persona configuration
+      syncSoulMd(name)
       ctx.body = { success: true }
     } else {
       ctx.status = 500
