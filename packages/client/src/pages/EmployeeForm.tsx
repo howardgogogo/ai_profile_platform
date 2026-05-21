@@ -198,7 +198,7 @@ export default function EmployeeForm() {
         })
         .catch(err => console.error('Failed to load MCP servers:', err))
 
-      fetchJSON<{ channels: Record<string, ChannelDefinition> }>('/api/channels/definitions')
+      getEmployeeChannelDefinitions(employeeId)
         .then(channelDefData => {
           setChannelDefinitions(channelDefData.channels || {})
         })
@@ -431,7 +431,7 @@ export default function EmployeeForm() {
       const headers: Record<string, string> = {}
       if (token) headers['Authorization'] = `Bearer ${token}`
 
-      const res = await fetch('/api/hermes/employees/avatar', {
+      const res = await fetch(`/api/hermes/employees/${encodeURIComponent(id)}/avatar`, {
         method: 'POST',
         headers,
         body: formData,
@@ -443,7 +443,11 @@ export default function EmployeeForm() {
       }
 
       const result = await res.json()
-      setFormData(prev => ({ ...prev, avatar: result.avatar_url }))
+      // Build the avatar URL from the response with auth token
+      const avatarUrl = result.avatar
+        ? `/api/hermes/employees/${encodeURIComponent(id)}/avatar${token ? `?token=${token}` : ''}`
+        : prev.avatar
+      setFormData(prev => ({ ...prev, avatar: avatarUrl }))
       showToast({ message: '头像上传成功！', type: 'success' })
     } catch (err) {
       console.error('Failed to upload avatar:', err)
@@ -549,6 +553,20 @@ export default function EmployeeForm() {
           })
         }
 
+        // Update channel configs
+        const currentChannels = channelConfigs || {}
+        const currentEnabledIds = new Set(Object.keys(currentChannels).filter(k => currentChannels[k]?.enabled))
+        for (const channelId of selectedChannels) {
+          if (!currentEnabledIds.has(channelId)) {
+            await saveEmployeeChannelConfig(id, channelId, { enabled: true, config: currentChannels[channelId]?.config || {} })
+          }
+        }
+        for (const channelId of currentEnabledIds) {
+          if (!selectedChannels.has(channelId)) {
+            await deleteEmployeeChannelConfig(id, channelId)
+          }
+        }
+
         setEditing(false)
         showToast({ message: '保存成功！', type: 'success' })
       } else {
@@ -592,11 +610,7 @@ export default function EmployeeForm() {
         // Enable channels
         for (const channelId of selectedChannels) {
           try {
-            await fetchJSON(`/api/hermes/profiles/${employeeId}/channels/${channelId}`, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ enabled: true, config: {} }),
-            })
+            await saveEmployeeChannelConfig(employeeId, channelId, { enabled: true, config: {} })
           } catch (err: any) {
             console.error('Failed to enable channel:', channelId, err)
             errors.push(`渠道 ${channelId} 启用失败`)
@@ -643,14 +657,12 @@ export default function EmployeeForm() {
     { key: 'history', label: '会话记录', icon: MessageSquare },
   ]
 
-  const channels = [
-    { id: 'feishu', name: '飞书', desc: '企业飞书机器人接入' },
-    { id: 'wechat', name: '企业微信', desc: '企业微信应用接入' },
-    { id: 'dingtalk', name: '钉钉', desc: '钉钉智能机器人' },
-    { id: 'telegram', name: 'Telegram', desc: 'Telegram Bot 接入' },
-    { id: 'email', name: '邮件', desc: '邮件收发渠道' },
-    { id: 'web', name: 'Web 聊天', desc: '内置 Web 聊天界面' },
-  ]
+  const channels = Object.values(channelDefinitions).map(def => ({
+    id: def.id,
+    name: def.name,
+    desc: def.description,
+    icon: def.icon,
+  }))
 
   if (loading) {
     return (
@@ -1152,10 +1164,10 @@ export default function EmployeeForm() {
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className={`h-10 w-10 rounded-lg flex items-center justify-center ${
+                      <div className={`h-10 w-10 rounded-lg flex items-center justify-center text-xl ${
                         selectedChannels.has(channel.id) ? 'bg-primary/20' : 'bg-bg-secondary'
                       }`}>
-                        <Radio size={20} className={selectedChannels.has(channel.id) ? 'text-primary' : 'text-text-tertiary'} />
+                        {channel.icon}
                       </div>
                       <div>
                         <h4 className="text-sm font-semibold text-text-primary">{channel.name}</h4>
