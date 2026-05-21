@@ -199,21 +199,23 @@ export default function Channels() {
   const availableChannels = CHANNEL_CATALOG.filter(ch => !allConfiguredIds.has(ch.id))
 
   return (
-    <div>
+    <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="shrink-0 mb-6 flex items-start justify-between p-8 pb-0">
         <div>
           <h1 className="text-2xl font-bold text-text-primary">渠道管理</h1>
           <p className="mt-1 text-sm text-text-tertiary">管理 AI Agent 的消息接入渠道</p>
         </div>
-        <button
-          onClick={handleRefresh}
-          disabled={refreshing}
-          className="flex items-center gap-2 rounded-xl bg-bg-secondary px-4 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 border border-border-subtle transition-all"
-        >
-          <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-          刷新
-        </button>
+        <div className="flex items-center gap-2 pr-8">
+          <button
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="flex items-center gap-2 rounded-xl bg-bg-secondary px-4 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 border border-border-subtle shadow-md hover:shadow-lg hover:shadow-primary/10 transition-all"
+          >
+            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+            刷新
+          </button>
+        </div>
       </div>
 
       {/* Error */}
@@ -243,7 +245,7 @@ export default function Channels() {
 
       {/* Configured Channels */}
       {configuredChannels.length > 0 && (
-        <div className="mb-8">
+        <div className="flex-1 px-8 mb-6">
           <h2 className="text-sm font-semibold text-text-tertiary uppercase tracking-wider mb-3">
             已接入渠道
           </h2>
@@ -311,7 +313,7 @@ export default function Channels() {
 
       {/* Available Channels */}
       {availableChannels.length > 0 && (
-        <div>
+        <div className="flex-1 px-8 pb-8">
           <h2 className="text-sm font-semibold text-text-tertiary uppercase tracking-wider mb-3">
             可用渠道
           </h2>
