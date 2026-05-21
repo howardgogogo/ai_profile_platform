@@ -156,6 +156,7 @@ export async function get(ctx: any) {
       persona_tone: metadata?.persona_tone || '',
       personality_tags: metadata?.personality_tags || [],
       expertise_domains: metadata?.expertise_domains || [],
+      status: metadata?.status || 'draft',
     }
     ctx.body = { profile: enrichedProfile }
   } catch (err: any) {
