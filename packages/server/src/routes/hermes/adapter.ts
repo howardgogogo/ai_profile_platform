@@ -1,11 +1,11 @@
 import Router from '@koa/router'
-import { copySkillToProfile, removeSkillFromProfile, updateEmployeeSkills, getEmployeeMetadata, saveEmployeeMetadata, MCPService } from '../../services/hermes/employee-service'
+import { copySkillToProfile, removeSkillFromProfile, updateEmployeeSkills, getEmployeeMetadata, saveEmployeeMetadata, MCPService, EmployeeChannelEntry } from '../../services/hermes/employee-service'
 import { readFileSync, writeFileSync, existsSync } from 'fs'
 import { readFile, writeFile, copyFile } from 'fs/promises'
 import { join } from 'path'
 import YAML from 'js-yaml'
 import { restartGateway } from '../../services/hermes/hermes-cli'
-import { getActiveConfigPath, getActiveEnvPath, getProfileDir } from '../../services/hermes/hermes-profile'
+import { getActiveConfigPath, getActiveEnvPath, getProfileDir, getAllProfileConfigs } from '../../services/hermes/hermes-profile'
 import { saveEnvValue, getHermesDir } from '../../services/config-helpers'
 import { logger } from '../../services/logger'
 import { randomBytes } from 'crypto'
@@ -318,28 +318,104 @@ mcpRoutes.delete('/api/employees/:employeeId/skills/:skillName', ctx => {
   }
 })
 
-// Employee channel definitions
-mcpRoutes.get('/api/employees/:employeeId/channels/definitions', ctx => {
-  ctx.body = { channels: {} }
+// Employee channel definitions - return globally configured channels for this employee
+mcpRoutes.get('/api/employees/:employeeId/channels/definitions', async ctx => {
+  try {
+    const { employeeId } = ctx.params
+    const profileName = employeeId.toLowerCase()
+    const configPath = join(getProfileDir(profileName), 'config.yaml')
+    if (!existsSync(configPath)) {
+      ctx.body = { channels: {} }
+      return
+    }
+    const raw = await readFile(configPath, 'utf-8')
+    const config = (YAML.load(raw) as Record<string, any>) || {}
+    const platforms = config.platforms || {}
+    const configuredChannels = Object.keys(platforms).filter(k => {
+      const p = platforms[k]
+      return p && (Object.keys(p).length > 0 || p.extra || p.enabled)
+    })
+
+    // Filter channel definitions to only configured channels
+    const filtered: Record<string, any> = {}
+    for (const channelId of configuredChannels) {
+      if (CHANNEL_DEFINITIONS[channelId]) {
+        filtered[channelId] = CHANNEL_DEFINITIONS[channelId]
+      }
+    }
+    ctx.body = { channels: filtered }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: err.message }
+  }
 })
 
-// Employee channels
+// Employee channels - return per-employee channel config from employee.yaml
 mcpRoutes.get('/api/employees/:employeeId/channels', ctx => {
-  ctx.body = { channels: [] }
+  const { employeeId } = ctx.params
+  const profileName = employeeId.toLowerCase()
+  const metadata = getEmployeeMetadata(profileName)
+  const channels = metadata?.channels || []
+  ctx.body = { channels }
 })
 
 mcpRoutes.get('/api/employees/:employeeId/channels/:channelType/config', ctx => {
-  ctx.body = { config: null }
+  const { employeeId, channelType } = ctx.params
+  const profileName = employeeId.toLowerCase()
+  const metadata = getEmployeeMetadata(profileName)
+  const channelConfig = metadata?.channels?.find(c => c.channel_type === channelType)
+  if (channelConfig) {
+    ctx.body = channelConfig
+  } else {
+    ctx.body = { channel_type: channelType, enabled: false, config: {} }
+  }
 })
 
 mcpRoutes.post('/api/employees/:employeeId/channels/:channelType', ctx => {
-  ctx.status = 400
-  ctx.body = { error: 'Employee channel config not implemented in Hermes adapter' }
+  const { employeeId, channelType } = ctx.params
+  const profileName = employeeId.toLowerCase()
+  const body = ctx.request.body as { enabled?: boolean; config?: Record<string, any> }
+
+  try {
+    const metadata = getEmployeeMetadata(profileName) || { name: profileName }
+    if (!metadata.channels) metadata.channels = []
+
+    const existingIdx = metadata.channels.findIndex(c => c.channel_type === channelType)
+    const channelEntry: EmployeeChannelEntry = {
+      channel_type: channelType,
+      enabled: body.enabled ?? true,
+      config: body.config || {},
+    }
+
+    if (existingIdx >= 0) {
+      metadata.channels[existingIdx] = channelEntry
+    } else {
+      metadata.channels.push(channelEntry)
+    }
+
+    saveEmployeeMetadata(profileName, { channels: metadata.channels })
+    ctx.body = { ok: true }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: err.message }
+  }
 })
 
 mcpRoutes.delete('/api/employees/:employeeId/channels/:channelType', ctx => {
-  ctx.status = 400
-  ctx.body = { error: 'Employee channel config not implemented in Hermes adapter' }
+  const { employeeId, channelType } = ctx.params
+  const profileName = employeeId.toLowerCase()
+
+  try {
+    const metadata = getEmployeeMetadata(profileName)
+    if (metadata?.channels) {
+      metadata.channels = metadata.channels.filter(c => c.channel_type !== channelType)
+      saveEmployeeMetadata(profileName, { channels: metadata.channels })
+    }
+    ctx.body = { ok: true }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: err.message }
+  }
 })
 
 // Employee sessions
@@ -533,6 +609,104 @@ const channelEnvMap: Record<string, Record<string, string>> = {
   },
 }
 
+// Channel definitions for employee channel tab
+const CHANNEL_DEFINITIONS: Record<string, {
+  id: string
+  name: string
+  description: string
+  icon: string
+  fields: Array<{ key: string; label: string; type: string; required?: boolean; hint?: string }>
+}> = {
+  telegram: {
+    id: 'telegram',
+    name: 'Telegram',
+    description: '通过 Telegram Bot 接入',
+    icon: '✈️',
+    fields: [
+      { key: 'allowedUsers', label: '允许的用户', type: 'text', hint: '逗号分隔，* 表示所有人' },
+    ],
+  },
+  discord: {
+    id: 'discord',
+    name: 'Discord',
+    description: '通过 Discord Bot 接入',
+    icon: '🎮',
+    fields: [
+      { key: 'allowedGuilds', label: '允许的服务器', type: 'text' },
+    ],
+  },
+  feishu: {
+    id: 'feishu',
+    name: '飞书',
+    description: '通过飞书机器人接入',
+    icon: '📘',
+    fields: [],
+  },
+  wechat: {
+    id: 'wechat',
+    name: '企业微信',
+    description: '通过企业微信应用接入',
+    icon: '💼',
+    fields: [],
+  },
+  dingtalk: {
+    id: 'dingtalk',
+    name: '钉钉',
+    description: '通过钉钉机器人接入',
+    icon: '💙',
+    fields: [],
+  },
+  matrix: {
+    id: 'matrix',
+    name: 'Matrix',
+    description: '通过 Matrix 协议接入',
+    icon: '🔷',
+    fields: [],
+  },
+  slack: {
+    id: 'slack',
+    name: 'Slack',
+    description: '通过 Slack Bot 接入',
+    icon: '💜',
+    fields: [],
+  },
+  mattermost: {
+    id: 'mattermost',
+    name: 'Mattermost',
+    description: '通过 Mattermost Bot 接入',
+    icon: '🔵',
+    fields: [],
+  },
+  msteams: {
+    id: 'msteams',
+    name: 'Microsoft Teams',
+    description: '通过 Azure Bot 接入',
+    icon: '🟦',
+    fields: [],
+  },
+  qqbot: {
+    id: 'qqbot',
+    name: 'QQ',
+    description: '通过 QQ 机器人接入',
+    icon: '🐧',
+    fields: [],
+  },
+  wecom: {
+    id: 'wecom',
+    name: '企业微信',
+    description: '通过企业微信 Bot 接入',
+    icon: '💼',
+    fields: [],
+  },
+  whatsapp: {
+    id: 'whatsapp',
+    name: 'WhatsApp',
+    description: '通过 WhatsApp Web 接入',
+    icon: '📱',
+    fields: [],
+  },
+}
+
 function parseEnvFile(raw: string): Record<string, string> {
   const env: Record<string, string> = {}
   for (const line of raw.split('\n')) {
@@ -682,6 +856,29 @@ async function saveChannelConfig(channelType: string, config: Record<string, any
 }
 
 // Hermes Channels routes
+mcpRoutes.get('/api/hermes/channels/configured', async ctx => {
+  try {
+    // Aggregate configured channels from ALL profiles
+    const allConfigs = getAllProfileConfigs()
+    const allChannels = new Set<string>()
+    for (const { path } of allConfigs) {
+      try {
+        const raw = await readFile(path, 'utf-8')
+        const config = (YAML.load(raw) as Record<string, any>) || {}
+        const platforms = config.platforms || {}
+        for (const [channelId, p] of Object.entries(platforms)) {
+          if (p && (Object.keys(p).length > 0 || (p as any).extra || (p as any).enabled)) {
+            allChannels.add(channelId)
+          }
+        }
+      } catch { /* skip profiles without config.yaml */ }
+    }
+    ctx.body = { success: true, channels: Array.from(allChannels).sort() }
+  } catch {
+    ctx.body = { success: false, channels: [] }
+  }
+})
+
 mcpRoutes.get('/api/hermes/channels/:channelType/config', async ctx => {
   try {
     const { channelType } = ctx.params
