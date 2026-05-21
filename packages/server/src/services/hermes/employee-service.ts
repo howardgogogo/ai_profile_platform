@@ -14,6 +14,12 @@ export interface MCPService {
   enabled: boolean
 }
 
+export interface EmployeeChannelEntry {
+  channel_type: string
+  enabled: boolean
+  config: Record<string, any>
+}
+
 export interface SkillsPreferences {
   enabled: string[]
   disabled: string[]
@@ -34,6 +40,7 @@ export interface EmployeeMetadata {
   personality_tags?: string[]
   expertise_domains?: string[]
   status?: 'draft' | 'published' | 'paused'
+  channels?: EmployeeChannelEntry[]
 }
 
 function getEmployeeYamlPath(profileName: string): string {
@@ -231,6 +238,7 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
   let currentObj: Record<string, any> | null = null
   let inSkillsPrefs = false
   let inMcpServices = false
+  let inChannels = false
 
   for (const line of lines) {
     const trimmed = line.trim()
@@ -281,8 +289,19 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
     if (trimmed === 'mcp_services:') {
       inMcpServices = true
       inSkillsPrefs = false
+      inChannels = false
       currentObj = null
       result['mcp_services'] = []
+      continue
+    }
+
+    // Channels array
+    if (trimmed === 'channels:') {
+      inChannels = true
+      inSkillsPrefs = false
+      inMcpServices = false
+      currentObj = null
+      result['channels'] = []
       continue
     }
 
@@ -317,6 +336,21 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
       continue
     }
 
+    // Array item under channels
+    if (inChannels && trimmed.startsWith('-')) {
+      const channelsArray = result['channels'] as any[]
+      const channelEntry: EmployeeChannelEntry = { channel_type: '', enabled: false, config: {} }
+      channelsArray.push(channelEntry)
+      currentObj = channelEntry
+
+      // Extract channel_type from same line if present
+      const ctMatch = trimmed.match(/^\s*-\s*channel_type:\s*["']?(.*?)["']?\s*$/)
+      if (ctMatch) {
+        channelEntry.channel_type = ctMatch[1]
+      }
+      continue
+    }
+
     // Key-value under current MCP service object
     if (inMcpServices && currentObj) {
       if (trimmed.startsWith('name:')) {
@@ -341,6 +375,37 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
       }
     }
 
+    // Key-value under current channel entry
+    if (inChannels && currentObj) {
+      if (trimmed.startsWith('channel_type:')) {
+        const match = trimmed.match(/channel_type:\s*["']?(.*?)["']?\s*$/)
+        if (match) currentObj.channel_type = match[1]
+        continue
+      }
+      if (trimmed.startsWith('enabled:')) {
+        const match = trimmed.match(/enabled:\s*(true|false)/)
+        if (match) currentObj.enabled = match[1] === 'true'
+        continue
+      }
+      if (trimmed.startsWith('config:')) {
+        const match = trimmed.match(/config:\s*(.+?)\s*$/)
+        if (match) {
+          const val = match[1].trim()
+          if (val === '{}' || val === '{' || val.startsWith('{')) {
+            // It's a JSON object
+            try { currentObj.config = JSON.parse(val) }
+            catch { currentObj.config = {} }
+          } else if (val === '[]' || val.startsWith('[')) {
+            try { currentObj.config = JSON.parse(val) }
+            catch { currentObj.config = {} }
+          } else {
+            currentObj.config = val.replace(/['"]/g, '')
+          }
+        }
+        continue
+      }
+    }
+
     // Top-level key-value pairs
     if (trimmed.includes(':')) {
       const colonIndex = trimmed.indexOf(':')
@@ -348,12 +413,13 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
       let value = trimmed.substring(colonIndex + 1).trim()
 
       // Skip if we're in a nested context
-      if (inSkillsPrefs || inMcpServices) {
+      if (inSkillsPrefs || inMcpServices || inChannels) {
         // Check if this might be a new top-level key (not indented under the current context)
         // If the key is at the same level as the context start, reset the context
         if (indent === 0 && !trimmed.startsWith('-')) {
           inSkillsPrefs = false
           inMcpServices = false
+          inChannels = false
           currentObj = null
         } else {
           continue
@@ -403,6 +469,7 @@ function stringifyEmployeeYaml(data: EmployeeMetadata): string {
   if (data.alias) lines.push(`alias: "${data.alias}"`)
   if (data.role) lines.push(`role: "${data.role}"`)
   if (data.description) lines.push(`description: "${data.description}"`)
+  if (data.avatar) lines.push(`avatar: "${data.avatar}"`)
   if (data.keywords && data.keywords.length > 0) lines.push(`keywords: [${data.keywords.map(k => `"${k}"`).join(', ')}]`)
 
   if (data.personality) {
@@ -458,6 +525,19 @@ function stringifyEmployeeYaml(data: EmployeeMetadata): string {
   }
 
   if (data.status) lines.push(`status: "${data.status}"`)
+
+  if (data.channels && data.channels.length > 0) {
+    lines.push(`channels:`)
+    for (const ch of data.channels) {
+      lines.push(`  - channel_type: "${ch.channel_type}"`)
+      lines.push(`    enabled: ${ch.enabled}`)
+      if (ch.config && Object.keys(ch.config).length > 0) {
+        lines.push(`    config: ${JSON.stringify(ch.config)}`)
+      } else {
+        lines.push(`    config: {}`)
+      }
+    }
+  }
 
   return lines.join('\n')
 }
