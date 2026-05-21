@@ -378,6 +378,34 @@ export default function Chat() {
   useEffect(() => {
     const sessionKey = searchParams.get('session')
     if (sessionKey) {
+      // If the session from URL is not in conversations, add it to the front
+      if (!conversations.some(c => c.id === sessionKey)) {
+        // Create a placeholder conversation item for the newly created session
+        const newConversation: ConversationItem = {
+          id: sessionKey,
+          source: 'api_server',
+          model: '',
+          title: null,
+          started_at: Math.floor(Date.now() / 1000),
+          ended_at: null,
+          last_active: Math.floor(Date.now() / 1000),
+          message_count: 0,
+          tool_call_count: 0,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          reasoning_tokens: 0,
+          billing_provider: null,
+          estimated_cost_usd: 0,
+          actual_cost_usd: null,
+          cost_status: '',
+          preview: '',
+          is_active: false,
+          thread_session_count: 1,
+        }
+        setConversations(prev => [newConversation, ...prev])
+      }
       loadSession(sessionKey)
     } else if (!loadingHistory && conversations.length > 0) {
       // Auto-select the most recent conversation if no session specified
