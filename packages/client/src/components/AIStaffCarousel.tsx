@@ -14,6 +14,7 @@ export default function AIStaffCarousel({
 }: AIStaffCarouselProps) {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [isAutoPlaying, setIsAutoPlaying] = useState(true)
+  const [isInputFocused, setIsInputFocused] = useState(false)
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
   const [slideDir, setSlideDir] = useState<'left' | 'right'>('right')
@@ -43,12 +44,12 @@ export default function AIStaffCarousel({
   }, [currentIndex, employees.length, goToSlide])
 
   useEffect(() => {
-    if (!isAutoPlaying) return
+    if (!isAutoPlaying || isInputFocused) return
     const timer = setInterval(() => {
       goToNext()
     }, 5000)
     return () => clearInterval(timer)
-  }, [isAutoPlaying, goToNext])
+  }, [isAutoPlaying, isInputFocused, goToNext])
 
   useEffect(() => {
     textareaRef.current?.focus()
@@ -199,6 +200,8 @@ export default function AIStaffCarousel({
                     value={message}
                     onChange={e => setMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
+                    onFocus={() => setIsInputFocused(true)}
+                    onBlur={() => setIsInputFocused(false)}
                     placeholder={`输入消息，与 ${currentEmployee.name} 对话...`}
                     rows={1}
                     className="flex-1 bg-transparent text-text-primary placeholder:text-text-tertiary
