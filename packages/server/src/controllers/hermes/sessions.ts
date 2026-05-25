@@ -141,15 +141,19 @@ export async function getConversationMessages(ctx: any) {
 }
 
 export async function list(ctx: any) {
+  console.log('[DEBUG list] useLocalSessionStore():', useLocalSessionStore())
   if (useLocalSessionStore()) {
     const source = (ctx.query.source as string) || undefined
     const limit = ctx.query.limit ? parseInt(ctx.query.limit as string, 10) : undefined
-    const profile = getActiveProfileName()
-    const sessions = localListSessions(profile, source, limit && limit > 0 ? limit : 2000)
+    // Pass empty string to listSessions so it returns ALL profiles
+    // (sessions are stored with the employee ID as profile, e.g. 'xiaodong')
+    const sessions = localListSessions('', source, limit && limit > 0 ? limit : 2000)
+    console.log('[DEBUG list] localListSessions with empty profile returned:', sessions.length, 'sessions, profiles:', [...new Set(sessions.map(s => s.profile))])
     ctx.body = { sessions: filterPendingDeletedSessions(sessions) }
     return
   }
 
+  console.log('[DEBUG list] useLocalSessionStore() is FALSE, falling back to Hermes')
   const source = (ctx.query.source as string) || undefined
   const limit = ctx.query.limit ? parseInt(ctx.query.limit as string, 10) : undefined
 
@@ -189,8 +193,8 @@ export async function search(ctx: any) {
   if (useLocalSessionStore()) {
     const q = typeof ctx.query.query === 'string' ? ctx.query.query : ''
     const limit = ctx.query.limit ? parseInt(ctx.query.limit as string, 10) : undefined
-    const profile = getActiveProfileName()
-    const results = localSearchSessions(profile, q, limit && limit > 0 ? limit : 20)
+    // Pass empty string to searchSessions so it searches ALL profiles
+    const results = localSearchSessions('', q, limit && limit > 0 ? limit : 20)
     ctx.body = { results: filterPendingDeletedSessions(results) }
     return
   }

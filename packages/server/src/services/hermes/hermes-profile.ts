@@ -1,6 +1,8 @@
 import { resolve, join } from 'path'
 import { homedir } from 'os'
 import { readFileSync, existsSync, readdirSync, statSync } from 'fs'
+import { readFile, writeFile, copyFile } from 'fs/promises'
+import YAML from 'js-yaml'
 
 const HERMES_BASE = process.env.HERMES_HOME || resolve(homedir(), '.hermes')
 
@@ -43,6 +45,40 @@ export function getActiveEnvPath(): string {
 }
 
 /**
+ * Get a specific profile's .env path.
+ */
+export function getProfileEnvPath(name: string): string {
+  return join(getProfileDir(name), '.env')
+}
+
+/**
+ * Read config.yaml for a specific profile.
+ */
+export async function readProfileConfig(profileName: string): Promise<Record<string, any>> {
+  const configPath = join(getProfileDir(profileName), 'config.yaml')
+  try {
+    const raw = await readFile(configPath, 'utf-8')
+    return (YAML.load(raw) as Record<string, any>) || {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Write config.yaml for a specific profile.
+ */
+export async function writeProfileConfig(profileName: string, config: Record<string, any>): Promise<void> {
+  const configPath = join(getProfileDir(profileName), 'config.yaml')
+  await copyFile(configPath, configPath + '.bak')
+  const yamlStr = YAML.dump(config, {
+    lineWidth: -1,
+    noRefs: true,
+    quotingType: '"',
+  })
+  await writeFile(configPath, yamlStr, 'utf-8')
+}
+
+/**
  * Get the active profile name.
  */
 export function getActiveProfileName(): string {
@@ -60,8 +96,8 @@ export function getActiveProfileName(): string {
  * All profiles → ~/.hermes/profiles/{name}/
  */
 export function getProfileDir(name: string): string {
-  const dir = join(HERMES_BASE, 'profiles', name)
-  return existsSync(dir) ? dir : HERMES_BASE
+  if (!name || name === 'xiaoya') return HERMES_BASE
+  return join(HERMES_BASE, 'profiles', name)
 }
 
 /**

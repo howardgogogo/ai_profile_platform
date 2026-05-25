@@ -38,6 +38,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { createServer } from 'net'
 import yaml from 'js-yaml'
+import type { Server } from 'socket.io'
 import { logger } from '../logger'
 
 const execFileAsync = promisify(execFile)
@@ -134,8 +135,24 @@ export class GatewayManager {
   /** 当前活跃的 profile（用于代理路由的默认上游） */
   private activeProfile: string
 
+  /** Socket.IO server instance for emitting gateway status events */
+  private io: Server | null = null
+
   constructor(activeProfile: string) {
     this.activeProfile = activeProfile
+  }
+
+  /** Set Socket.IO instance for gateway status events */
+  setIO(io: Server) {
+    this.io = io
+  }
+
+  /** Emit gateway status change to all connected Socket.IO clients */
+  private emitStatus(name: string, running: boolean, port?: number, host?: string) {
+    if (this.io) {
+      this.io.emit('gateway.status', { profile: name, running, port, host })
+      logger.debug('Emitted gateway.status for %s: running=%s', name, running)
+    }
   }
 
   // ============================
@@ -513,6 +530,7 @@ export class GatewayManager {
         // "gateway start" 自行管理进程，重新从 pid 文件读取实际 PID
         const actualPid = this.readPidFile(name) ?? pid
         this.gateways.set(name, { pid: actualPid, port, host, url })
+        this.emitStatus(name, true, port, host)
         return { profile: name, port, host, url, running: true, pid: actualPid || undefined }
       }
       await new Promise(r => setTimeout(r, 500))
@@ -559,6 +577,7 @@ export class GatewayManager {
     while (Date.now() < deadline) {
       if (!(await this.checkHealth(url, 1000))) {
         this.gateways.delete(name)
+        this.emitStatus(name, false)
         logger.info('Stopped gateway for profile "%s"', name)
         return
       }
@@ -566,6 +585,7 @@ export class GatewayManager {
     }
     // 超时也清理
     this.gateways.delete(name)
+    this.emitStatus(name, false)
     logger.warn('Stopped gateway for profile "%s" (timeout)', name)
   }
 

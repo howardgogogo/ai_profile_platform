@@ -5,7 +5,6 @@ import Dashboard from './pages/Dashboard'
 import Agents from './pages/Agents'
 import AgentDetail from './pages/AgentDetail'
 import SkillStore from './pages/SkillStore'
-import Channels from './pages/Channels'
 import AIModels from './pages/AIModels'
 import Sessions from './pages/Sessions'
 import Chat from './pages/Chat'
@@ -80,7 +79,6 @@ export default function App() {
         <Route path="plugins" element={<Plugins />} />
         <Route path="terminal" element={<TerminalPage />} />
         <Route path="design" element={<DesignSystem />} />
-        <Route path="channels" element={<Channels />} />
         <Route path="mcp" element={<MCPServers />} />
         <Route path="profile" element={<Profile />} />
       </Route>

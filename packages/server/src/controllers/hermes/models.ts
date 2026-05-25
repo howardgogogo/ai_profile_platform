@@ -242,22 +242,44 @@ export async function getConfigModels(ctx: any) {
     const profileModels = getProfileModels()
 
     // Flatten models from groups
-    let models = groups.flatMap((g: any) => g.models || [])
+    let models = groups.flatMap((g: any) => (g.models || []).map((m: any) => ({
+      id: m.id,
+      name: m.label || m.id,
+      provider: g.provider,
+    })))
 
     // If no custom providers configured, include PROVIDER_PRESETS as available options
     if (models.length === 0) {
       const allModels: { id: string; name: string; provider: string }[] = []
       for (const [providerKey, modelList] of Object.entries(PROVIDER_MODEL_CATALOG)) {
-        const preset = PROVIDER_PRESETS.find(p => p.value === providerKey)
         if (modelList.length > 0) {
           allModels.push(...modelList.map(m => ({
             id: m,
             name: m,
-            provider: preset?.label || providerKey,
+            provider: providerKey,
           })))
         }
       }
       models = allModels
+    }
+
+    if (defaultModel && !models.some((model: any) => model.id === defaultModel)) {
+      const modelSection = typeof config.model === 'object' && config.model !== null ? config.model : {}
+      const configuredProvider = String(modelSection.provider || '').trim()
+      const configuredProviderPreset = PROVIDER_PRESETS.find(p =>
+        p.value === configuredProvider || p.label === configuredProvider,
+      )
+      const modelProviderPreset = PROVIDER_PRESETS.find(p => p.models.includes(defaultModel))
+      const resolvedProvider = configuredProviderPreset?.value || modelProviderPreset?.value || configuredProvider || 'default'
+
+      models = [
+        ...models,
+        {
+          id: defaultModel,
+          name: defaultModel,
+          provider: resolvedProvider,
+        },
+      ]
     }
 
     ctx.body = {

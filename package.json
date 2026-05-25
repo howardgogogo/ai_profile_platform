@@ -74,8 +74,8 @@
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.13.1",
-    "remark-gfm": "^4.0.1",
     "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1",
     "socket.io": "^4.8.3",
     "socket.io-client": "^4.8.3",
     "tailwindcss": "^4.2.1"
@@ -87,6 +87,7 @@
     "@koa/router": "^15.4.0",
     "@multiavatar/multiavatar": "^1.0.7",
     "@pinia/testing": "^1.0.3",
+    "@playwright/test": "^1.60.0",
     "@types/eventsource": "^1.1.15",
     "@types/js-yaml": "^4.0.9",
     "@types/koa": "^2.15.0",

@@ -48,7 +48,7 @@ export async function list(ctx: any) {
       return {
         ...profile,
         active: profile.name === activeProfileName,
-        avatar: avatarUrl,
+        avatar: avatarUrl || metadata?.avatar || '',
         alias: metadata?.alias || '',
         role: metadata?.role || '',
         description: metadata?.description || '',
@@ -144,7 +144,7 @@ export async function get(ctx: any) {
     const avatarUrl = getAvatarUrl(ctx.params.name, token)
     const enrichedProfile = {
       ...profile,
-      avatar: avatarUrl,
+      avatar: avatarUrl || metadata?.avatar || '',
       alias: metadata?.alias || '',
       role: metadata?.role || '',
       description: metadata?.description || '',

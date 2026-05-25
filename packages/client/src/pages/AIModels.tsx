@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Loader2, Plus, Trash2, X, Star, Edit2, Key, AlertCircle } from 'lucide-react'
 import { listModels, updateModelsConfig } from '../lib/api'
+import type { ModelChoice } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
 import { useToast } from '../components/ToastProvider'
 
@@ -10,6 +11,8 @@ const PROVIDER_CATALOG = [
   { id: 'google', name: 'Google Gemini', icon: '🔷', placeholder: 'AIza...', defaultApi: 'google-generative-ai', defaultModel: 'gemini-2.5-flash', requiresApiKey: true, category: 'official', apiKeyUrl: 'https://aistudio.google.com/app/apikey' },
   { id: 'deepseek', name: 'DeepSeek', icon: '🐋', placeholder: 'sk-...', defaultApi: 'openai-completions', defaultModel: 'deepseek-chat', requiresApiKey: true, category: 'cn' },
   { id: 'moonshot', name: 'Moonshot / Kimi', icon: '🌙', placeholder: 'sk-...', defaultApi: 'openai-completions', defaultModel: 'kimi-k2.5', requiresApiKey: true, category: 'cn' },
+  { id: 'minimax', name: 'MiniMax', icon: '✨', placeholder: 'sk-...', defaultApi: 'anthropic-messages', defaultModel: 'MiniMax-M2.5', requiresApiKey: true, category: 'cn' },
+  { id: 'minimax-cn', name: 'MiniMax (China)', icon: '✨', placeholder: 'sk-...', defaultApi: 'openai-completions', defaultModel: 'MiniMax-M2.5', requiresApiKey: true, category: 'cn' },
   { id: 'dashscope', name: '通义千问 / Qwen', icon: '☁️', placeholder: 'sk-...', defaultApi: 'openai-completions', defaultModel: 'qwen-max', requiresApiKey: true, category: 'cn' },
   { id: 'ollama', name: 'Ollama (本地)', icon: '🦙', placeholder: '', defaultApi: 'openai-completions', requiresApiKey: false, category: 'local' },
   { id: 'custom', name: '自定义 API', icon: '⚙️', placeholder: 'API key...', defaultApi: 'openai-completions', requiresApiKey: true, category: 'custom' },
@@ -29,6 +32,15 @@ const CATEGORY_LABELS: Record<string, string> = {
   custom: '自定义',
 }
 
+const PROVIDER_KEY_ALIASES: Record<string, string> = {
+  MiniMax: 'minimax',
+  'MiniMax (China)': 'minimax-cn',
+}
+
+function normalizeProviderKey(provider: string): string {
+  return PROVIDER_KEY_ALIASES[provider] || provider
+}
+
 interface ProviderFormData {
   name: string
   baseUrl: string
@@ -41,6 +53,7 @@ export default function AIModels() {
   const { showToast } = useToast()
   const [configuredModel, setConfiguredModel] = useState('')
   const [configuredProviders, setConfiguredProviders] = useState<Record<string, any>>({})
+  const [availableModels, setAvailableModels] = useState<ModelChoice[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
@@ -64,6 +77,7 @@ export default function AIModels() {
       const result = await listModels()
       setConfiguredModel(result.configuredModel || '')
       setConfiguredProviders(result.configuredProviders || {})
+      setAvailableModels(result.models || [])
     } catch (err: any) {
       showToast({ message: err?.message || '获取模型配置失败', type: 'error' })
     } finally {
@@ -155,7 +169,29 @@ export default function AIModels() {
     )
   }
 
-  const providerNames = Object.keys(configuredProviders)
+  const providersForCards = { ...configuredProviders }
+  if (configuredModel) {
+    const hasDefaultModelCard = Object.values(providersForCards).some((provider: any) =>
+      Array.isArray(provider?.models) && provider.models.some((model: any) => model.id === configuredModel),
+    )
+    if (!hasDefaultModelCard) {
+      const defaultModel = availableModels.find(model => model.id === configuredModel) || {
+        id: configuredModel,
+        name: configuredModel,
+        provider: 'default',
+      }
+      const providerKey = normalizeProviderKey(defaultModel.provider)
+      const existingProvider = providersForCards[providerKey] || {}
+      const existingModels = Array.isArray(existingProvider.models) ? existingProvider.models : []
+      providersForCards[providerKey] = {
+        ...existingProvider,
+        models: existingModels.some((model: any) => model.id === defaultModel.id)
+          ? existingModels
+          : [...existingModels, { id: defaultModel.id, name: defaultModel.name || defaultModel.id }],
+      }
+    }
+  }
+  const providerNames = Object.keys(providersForCards)
   const hasProviders = providerNames.length > 0
 
   return (
@@ -186,7 +222,7 @@ export default function AIModels() {
       {hasProviders ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {providerNames.map(name => {
-            const provider = configuredProviders[name]
+            const provider = providersForCards[name]
             const catalog = PROVIDER_CATALOG.find(p => p.id === name)
             return (
               <div key={name} className="rounded-2xl border border-border-subtle bg-bg-secondary p-6 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/10 transition-all">
@@ -232,7 +268,7 @@ export default function AIModels() {
                       <div key={i} className="flex items-center gap-2 text-sm">
                         <Star size={12} className="text-primary" />
                         <span className="text-text-primary">{m.name || m.id}</span>
-                        {i === 0 && configuredModel === m.id && (
+                        {configuredModel === m.id && (
                           <span className="rounded-lg bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">默认</span>
                         )}
                       </div>

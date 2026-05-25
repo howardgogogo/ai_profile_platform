@@ -142,6 +142,9 @@ export async function bootstrap() {
   setChatRunServer(chatRunServer)
   chatRunServer.init()
 
+  // Set Socket.IO instance on GatewayManager for status event emission
+  getGatewayManagerInstance().setIO(groupChatServer.getIO())
+
   // Session deleter — periodically drain pending session deletes
   const { SessionDeleter } = await import('./services/hermes/session-deleter')
   const sessionDeleter = SessionDeleter.getInstance()

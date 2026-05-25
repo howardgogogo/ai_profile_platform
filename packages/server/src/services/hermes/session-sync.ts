@@ -80,6 +80,7 @@ async function syncProfileSessions(profile: string): Promise<{
           profile,
           model: hermesSession.model,
           title: hermesSession.title || undefined,
+          preview: hermesSession.preview || undefined,
         })
 
         // Get full detail including all messages from the session chain

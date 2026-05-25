@@ -256,6 +256,7 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
         inMultiline = false
         multilineKey = ''
         multilineValue = ''
+        // Don't continue - fall through to parse this line as a new top-level key
       } else if (indent === 0 && trimmed.includes(':')) {
         if (multilineKey) {
           result[multilineKey] = multilineValue.trim()
@@ -263,6 +264,7 @@ function parseEmployeeYaml(content: string): Partial<EmployeeMetadata> {
         inMultiline = false
         multilineKey = ''
         multilineValue = ''
+        // Don't continue - fall through to parse this line as a new top-level key
       } else {
         multilineValue += ' ' + trimmed
         continue

@@ -492,7 +492,8 @@ export async function sendChatMessage(
       if (!resolved) {
         resolved = true
         cleanup()
-        reject(new Error(err?.message || err?.error?.message || 'Chat error'))
+        const message = err?.message || (typeof err?.error === 'string' ? err.error : err?.error?.message) || 'Chat error'
+        reject(new Error(message))
       }
     }
 
@@ -980,80 +981,6 @@ export async function installGitSkills(
 }
 
 // ---------------------------------------------------------------------------
-// Channels
-// ---------------------------------------------------------------------------
-
-export interface ChannelAccountSnapshot {
-  accountId: string
-  name?: string | null
-  enabled?: boolean | null
-  configured?: boolean | null
-  linked?: boolean | null
-  running?: boolean | null
-  connected?: boolean | null
-  reconnectAttempts?: number | null
-  lastConnectedAt?: number | null
-  lastError?: string | null
-  mode?: string
-  webhookUrl?: string
-  [key: string]: unknown
-}
-
-export interface ChannelMetaEntry {
-  id: string
-  label: string
-  detailLabel: string
-  systemImage?: string
-}
-
-export interface ChannelsStatusResult {
-  ts: number
-  channelOrder: string[]
-  channelLabels: Record<string, string>
-  channelDetailLabels?: Record<string, string>
-  channelSystemImages?: Record<string, string>
-  channelMeta?: ChannelMetaEntry[]
-  channels: Record<string, unknown>
-  channelAccounts: Record<string, ChannelAccountSnapshot[]>
-  channelDefaultAccountId: Record<string, string>
-}
-
-export async function getChannelsStatus(probe = false): Promise<ChannelsStatusResult> {
-  const params = probe ? '?probe=true' : ''
-  return fetchJSON<ChannelsStatusResult>(`/api/hermes/channels/status${params}`)
-}
-
-export async function getConfiguredChannels(): Promise<{ success: boolean; channels: string[] }> {
-  return fetchJSON<{ success: boolean; channels: string[] }>('/api/hermes/channels/configured')
-}
-
-export async function getChannelConfig(channelType: string): Promise<{ config: Record<string, unknown> | null }> {
-  return fetchJSON<{ config: Record<string, unknown> | null }>(
-    `/api/hermes/channels/${encodeURIComponent(channelType)}/config`,
-  )
-}
-
-export async function saveChannelConfig(
-  channelType: string,
-  config: Record<string, unknown>,
-): Promise<{ ok: boolean }> {
-  return fetchJSON<{ ok: boolean }>(
-    `/api/hermes/channels/${encodeURIComponent(channelType)}/config`,
-    {
-      method: 'PUT',
-      body: JSON.stringify(config),
-    },
-  )
-}
-
-export async function deleteChannelConfig(channelType: string): Promise<{ ok: boolean }> {
-  return fetchJSON<{ ok: boolean }>(
-    `/api/hermes/channels/${encodeURIComponent(channelType)}/config`,
-    { method: 'DELETE' },
-  )
-}
-
-// ---------------------------------------------------------------------------
 // Gateway control
 // ---------------------------------------------------------------------------
 
@@ -1061,6 +988,14 @@ export async function restartGateway(): Promise<{ success: boolean; message: str
   return fetchJSON<{ success: boolean; message: string }>('/api/hermes/settings/gateway/restart', {
     method: 'POST',
   })
+}
+
+export async function startGateway(name: string): Promise<void> {
+  await fetchJSON(`/api/hermes/gateways/${encodeURIComponent(name)}/start`, { method: 'POST' })
+}
+
+export async function stopGateway(name: string): Promise<void> {
+  await fetchJSON(`/api/hermes/gateways/${encodeURIComponent(name)}/stop`, { method: 'POST' })
 }
 
 // ---------------------------------------------------------------------------
@@ -1172,13 +1107,14 @@ function profileToEmployee(p: HermesProfile): AIEmployee {
     avatar: p.avatar || '',
     emoji: '',
     bio: p.description || '',
+    gateway: p.gateway,
     // Flat fields for EmployeeForm.setFormData (persona tab)
     persona_description: p.persona_description || p.description || '',
     persona_tone: p.persona_tone || '',
     // Nested persona object for other consumers
     persona: {
       description: p.persona_description || p.description || '',
-      personality: p.personality_tags || (p.personality ? [p.personality] : []),
+      personality: p.persona_tags || (p.personality ? [p.personality] : []),
       tone: p.persona_tone || '',
       expertise: p.expertise_domains || p.keywords || [],
     },
@@ -1207,10 +1143,30 @@ export async function createEmployee(data: {
   status?: string
   is_core?: boolean
 }): Promise<{ id: string; name: string; message: string }> {
-  return fetchJSON<{ id: string; name: string; message: string }>('/api/hermes/profiles', {
+  const created = await fetchJSON<{ id?: string; name?: string; message?: string }>('/api/hermes/profiles', {
     method: 'POST',
-    body: JSON.stringify({ name: data.id, alias: data.name, model: 'MiniMax-M2.7', status: data.status || 'draft' }),
+    body: JSON.stringify({ name: data.id }),
   })
+
+  await updateEmployee(data.id, {
+    name: data.name,
+    role: data.role,
+    avatar: data.avatar,
+    emoji: data.emoji,
+    bio: data.bio,
+    persona_description: data.persona_description,
+    persona_tone: data.persona_tone,
+    persona_personality: data.persona_personality,
+    persona_expertise: data.persona_expertise,
+    status: data.status,
+    is_core: data.is_core,
+  })
+
+  return {
+    id: data.id,
+    name: data.name,
+    message: created.message || 'Employee created successfully',
+  }
 }
 
 export async function updateEmployee(employeeId: string, data: {
