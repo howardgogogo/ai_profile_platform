@@ -5,8 +5,9 @@ import { readFile, writeFile, copyFile } from 'fs/promises'
 import { join } from 'path'
 import YAML from 'js-yaml'
 import { restartGateway } from '../../services/hermes/hermes-cli'
-import { getActiveConfigPath, getActiveEnvPath, getProfileDir, getAllProfileConfigs } from '../../services/hermes/hermes-profile'
-import { saveEnvValue, getHermesDir } from '../../services/config-helpers'
+import { getActiveConfigPath, getActiveEnvPath, getProfileDir, getAllProfileConfigs, getProfileEnvPath, readProfileConfig as readProfileConfigAsync, writeProfileConfig as writeProfileConfigAsync } from '../../services/hermes/hermes-profile'
+import { saveEnvValue, saveProfileEnvValue, getHermesDir } from '../../services/config-helpers'
+import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
 import { logger } from '../../services/logger'
 import { randomBytes } from 'crypto'
 import { listSessions as localListSessions } from '../../db/hermes/session-store'
@@ -336,14 +337,9 @@ mcpRoutes.get('/api/employees/:employeeId/channels/definitions', async ctx => {
       return p && (Object.keys(p).length > 0 || p.extra || p.enabled)
     })
 
-    // Filter channel definitions to only configured channels
-    const filtered: Record<string, any> = {}
-    for (const channelId of configuredChannels) {
-      if (CHANNEL_DEFINITIONS[channelId]) {
-        filtered[channelId] = CHANNEL_DEFINITIONS[channelId]
-      }
-    }
-    ctx.body = { channels: filtered }
+    // Employee channel definitions - return all available channel definitions
+    // The channel tab shows all channels, and employee can enable/configure them
+    ctx.body = { channels: CHANNEL_DEFINITIONS }
   } catch (err: any) {
     ctx.status = 500
     ctx.body = { error: err.message }
@@ -371,6 +367,42 @@ mcpRoutes.get('/api/employees/:employeeId/channels/:channelType/config', ctx => 
   }
 })
 
+// Map of .env var name -> [platform, configPath] for channel credentials
+const channelEnvMap: Record<string, [string, string]> = {
+  TELEGRAM_BOT_TOKEN: ['telegram', 'token'],
+  DISCORD_BOT_TOKEN: ['discord', 'token'],
+  SLACK_BOT_TOKEN: ['slack', 'token'],
+  MATRIX_ACCESS_TOKEN: ['matrix', 'token'],
+  MATRIX_HOMESERVER: ['matrix', 'extra.homeserver'],
+  FEISHU_APP_ID: ['feishu', 'extra.app_id'],
+  FEISHU_APP_SECRET: ['feishu', 'extra.app_secret'],
+  DINGTALK_CLIENT_ID: ['dingtalk', 'extra.client_id'],
+  DINGTALK_CLIENT_SECRET: ['dingtalk', 'extra.client_secret'],
+  DINGTALK_APP_KEY: ['dingtalk', 'extra.app_key'],
+  DINGTALK_WEBHOOK_TOKEN: ['dingtalk', 'extra.webhook_token'],
+  DINGTALK_WEBHOOK_SECRET: ['dingtalk', 'extra.webhook_secret'],
+  DINGTALK_WEBHOOK_ENABLED: ['dingtalk', 'extra.webhook_enabled'],
+  DINGTALK_WEBHOOK_HOST: ['dingtalk', 'extra.webhook_host'],
+  DINGTALK_WEBHOOK_PORT: ['dingtalk', 'extra.webhook_port'],
+  WECOM_BOT_ID: ['wecom', 'extra.bot_id'],
+  WECOM_SECRET: ['wecom', 'extra.secret'],
+  WEIXIN_TOKEN: ['weixin', 'token'],
+  WEIXIN_ACCOUNT_ID: ['weixin', 'extra.account_id'],
+  WEIXIN_BASE_URL: ['weixin', 'extra.base_url'],
+  WHATSAPP_ENABLED: ['whatsapp', 'enabled'],
+}
+
+function setNested(obj: Record<string, any>, path: string, value: any): void {
+  const parts = path.split('.')
+  let cur = obj
+  for (let i = 0; i < parts.length - 1; i++) { if (!cur[parts[i]]) cur[parts[i]] = {}; cur = cur[parts[i]] }
+  cur[parts[parts.length - 1]] = value
+}
+
+function toSnakeCase(str: string): string {
+  return str.replace(/[A-Z]/g, c => '_' + c.toLowerCase())
+}
+
 mcpRoutes.post('/api/employees/:employeeId/channels/:channelType', ctx => {
   const { employeeId, channelType } = ctx.params
   const profileName = employeeId.toLowerCase()
@@ -394,6 +426,98 @@ mcpRoutes.post('/api/employees/:employeeId/channels/:channelType', ctx => {
     }
 
     saveEmployeeMetadata(profileName, { channels: metadata.channels })
+
+    // Write channel config to employee's profile config.yaml for Hermes to use
+    const writeChannelToProfile = async () => {
+      const config = await readProfileConfigAsync(profileName)
+      if (!config.platforms) config.platforms = {}
+
+      if (body.enabled) {
+        if (!config.platforms[channelType]) config.platforms[channelType] = {}
+
+        // If body.config is empty but channel existed before (disabled), preserve existing config
+        // Copy extra fields from existing config to preserve credentials
+        const existingConfig = config.platforms[channelType]
+        if (existingConfig?.extra) {
+          config.platforms[channelType].extra = { ...existingConfig.extra }
+        }
+
+        const configData = Object.keys(body.config || {}).length > 0 ? body.config : (existingConfig || {})
+        for (const [fieldKey, fieldVal] of Object.entries(configData)) {
+          if (fieldKey === 'enabled') continue  // skip enabled, set it after loop
+          if (fieldKey === 'extra') continue    // skip extra, handled separately
+          if (fieldVal === undefined || fieldVal === null || fieldVal === '') continue
+          const fieldKeySnake = toSnakeCase(fieldKey)
+
+          // Check if this field maps to an env var (.env for secrets)
+          let envVarName: string | null = null
+          for (const [envVar, [platform, cfgPath]] of Object.entries(channelEnvMap)) {
+            if (platform === channelType) {
+              const cfgPathField = cfgPath.split('.').pop()
+              if (cfgPathField === fieldKeySnake || cfgPathField === fieldKey) {
+                envVarName = envVar
+                break
+              }
+            }
+          }
+
+          if (envVarName) {
+            // Write secret to .env
+            await saveProfileEnvValue(profileName, envVarName, String(fieldVal))
+          }
+
+          // Write to config.yaml platforms section (nested path like 'extra.client_id')
+          for (const [envVar, [platform, cfgPath]] of Object.entries(channelEnvMap)) {
+            if (platform === channelType && cfgPath.startsWith('extra.')) {
+              const extraField = cfgPath.split('.')[1]
+              if (extraField === fieldKeySnake || extraField === fieldKey) {
+                if (!config.platforms[channelType].extra) config.platforms[channelType].extra = {}
+                config.platforms[channelType].extra[extraField] = fieldVal
+              }
+            }
+          }
+
+          // Direct fields (not in extra)
+          const directFields = ['token', 'enabled', 'allowedUsers', 'allowedGuilds', 'baseUrl', 'tenantId']
+          if (directFields.includes(fieldKey)) {
+            config.platforms[channelType][fieldKey] = fieldVal
+          }
+
+          // Webhook fields go into extra section
+          const webhookFields = ['webhookEnabled', 'webhookHost', 'webhookPort', 'webhookToken', 'webhookSecret']
+          if (webhookFields.includes(fieldKey)) {
+            if (!config.platforms[channelType].extra) config.platforms[channelType].extra = {}
+            config.platforms[channelType].extra[toSnakeCase(fieldKey)] = fieldVal
+          }
+        }
+        // Set enabled AFTER processing all fields to avoid being overwritten
+        config.platforms[channelType].enabled = !!body.enabled
+        logger.info(`[channel] POST: setting enabled=${!!body.enabled} for ${channelType}, configData has ${Object.keys(configData).length} keys`)
+      } else {
+        // Disable channel - set enabled=false to preserve credentials for re-enabling later
+        if (config.platforms?.[channelType]) {
+          config.platforms[channelType].enabled = false
+        }
+      }
+
+      await writeProfileConfigAsync(profileName, config)
+    }
+
+    // Write config then stop+start the employee's gateway to apply channel changes
+    writeChannelToProfile().then(async () => {
+      try {
+        const mgr = getGatewayManagerInstance()
+        if (mgr) {
+          try { await mgr.stop(profileName) } catch { /* ignore if not running */ }
+          await mgr.start(profileName)
+        }
+      } catch (err) {
+        logger.error(err, '[channel] failed to restart gateway for profile: %s', profileName)
+      }
+    }).catch(err => {
+      logger.error(err, '[channel] failed to write channel config for profile: %s', profileName)
+    })
+
     ctx.body = { ok: true }
   } catch (err: any) {
     ctx.status = 500
@@ -411,6 +535,31 @@ mcpRoutes.delete('/api/employees/:employeeId/channels/:channelType', ctx => {
       metadata.channels = metadata.channels.filter(c => c.channel_type !== channelType)
       saveEmployeeMetadata(profileName, { channels: metadata.channels })
     }
+
+    // Remove channel from employee's profile config.yaml
+    const cleanupChannelConfig = async () => {
+      const config = await readProfileConfigAsync(profileName)
+      if (config.platforms?.[channelType]) {
+        // Just set enabled=false to preserve credentials for re-enabling later
+        config.platforms[channelType].enabled = false
+        await writeProfileConfigAsync(profileName, config)
+        logger.info(`[channel] DELETE: set enabled=false for ${channelType}`)
+      }
+
+      try {
+        const mgr = getGatewayManagerInstance()
+        if (mgr) {
+          try { await mgr.stop(profileName) } catch { /* ignore if not running */ }
+          await mgr.start(profileName)
+        }
+      } catch (err) {
+        logger.error(err, '[channel] failed to restart gateway after delete for profile: %s', profileName)
+      }
+    }
+    cleanupChannelConfig().catch(err => {
+      logger.error(err, '[channel] failed to cleanup channel config for profile: %s', profileName)
+    })
+
     ctx.body = { ok: true }
   } catch (err: any) {
     ctx.status = 500
@@ -578,37 +727,6 @@ mcpRoutes.get('/api/hermes/commands', ctx => {
   ctx.body = { commands: [] }
 })
 
-// ============================================================
-// Hermes Channels API - for frontend Channels.tsx
-// ============================================================
-
-// Map platform credential fields to .env variables
-const channelEnvMap: Record<string, Record<string, string>> = {
-  dingtalk: {
-    'clientId': 'DINGTALK_CLIENT_ID',
-    'clientSecret': 'DINGTALK_CLIENT_SECRET',
-    'webhookEnabled': 'DINGTALK_WEBHOOK_ENABLED',
-    'webhookHost': 'DINGTALK_WEBHOOK_HOST',
-    'webhookPort': 'DINGTALK_WEBHOOK_PORT',
-    'webhookToken': 'DINGTALK_WEBHOOK_TOKEN',
-    'webhookSecret': 'DINGTALK_WEBHOOK_SECRET',
-  },
-  telegram: {
-    'botToken': 'TELEGRAM_BOT_TOKEN',
-  },
-  discord: {
-    'botToken': 'DISCORD_BOT_TOKEN',
-  },
-  feishu: {
-    'appId': 'FEISHU_APP_ID',
-    'appSecret': 'FEISHU_APP_SECRET',
-  },
-  wechat: {
-    'token': 'WEIXIN_TOKEN',
-    'accountId': 'WEIXIN_ACCOUNT_ID',
-  },
-}
-
 // Channel definitions for employee channel tab
 const CHANNEL_DEFINITIONS: Record<string, {
   id: string
@@ -623,6 +741,7 @@ const CHANNEL_DEFINITIONS: Record<string, {
     description: '通过 Telegram Bot 接入',
     icon: '✈️',
     fields: [
+      { key: 'botToken', label: 'Bot Token', type: 'password', required: true, hint: '从 @BotFather 获取' },
       { key: 'allowedUsers', label: '允许的用户', type: 'text', hint: '逗号分隔，* 表示所有人' },
     ],
   },
@@ -632,6 +751,7 @@ const CHANNEL_DEFINITIONS: Record<string, {
     description: '通过 Discord Bot 接入',
     icon: '🎮',
     fields: [
+      { key: 'botToken', label: 'Bot Token', type: 'password', required: true },
       { key: 'allowedGuilds', label: '允许的服务器', type: 'text' },
     ],
   },
@@ -640,63 +760,98 @@ const CHANNEL_DEFINITIONS: Record<string, {
     name: '飞书',
     description: '通过飞书机器人接入',
     icon: '📘',
-    fields: [],
+    fields: [
+      { key: 'appId', label: 'App ID', type: 'text', required: true },
+      { key: 'appSecret', label: 'App Secret', type: 'password', required: true },
+    ],
   },
   wechat: {
     id: 'wechat',
     name: '企业微信',
     description: '通过企业微信应用接入',
     icon: '💼',
-    fields: [],
+    fields: [
+      { key: 'token', label: 'Token', type: 'text', required: true },
+      { key: 'accountId', label: 'Account ID', type: 'text', required: true },
+    ],
   },
   dingtalk: {
     id: 'dingtalk',
     name: '钉钉',
     description: '通过钉钉机器人接入',
     icon: '💙',
-    fields: [],
+    fields: [
+      { key: 'clientId', label: 'Client ID (AppKey)', type: 'text', required: true, hint: '钉钉应用的 AppKey' },
+      { key: 'clientSecret', label: 'Client Secret (AppSecret)', type: 'password', required: true, hint: '钉钉应用的 AppSecret' },
+      { key: 'webhookEnabled', label: '使用 Webhook 模式', type: 'boolean', hint: '关闭则使用 Stream 模式' },
+      { key: 'webhookHost', label: 'Webhook 监听地址', type: 'text', hint: '默认 0.0.0.0' },
+      { key: 'webhookPort', label: 'Webhook 端口', type: 'number', hint: '默认 8644' },
+      { key: 'webhookToken', label: '签名 Token', type: 'password', hint: '钉钉后台的签名密钥' },
+      { key: 'webhookSecret', label: '加密 AES Key', type: 'password', hint: '钉钉后台的 EncodingAESKey' },
+    ],
   },
   matrix: {
     id: 'matrix',
     name: 'Matrix',
     description: '通过 Matrix 协议接入',
     icon: '🔷',
-    fields: [],
+    fields: [
+      { key: 'homeserver', label: 'Homeserver', type: 'text', required: true },
+      { key: 'userId', label: '用户 ID', type: 'text', required: true },
+      { key: 'accessToken', label: 'Access Token', type: 'password' },
+      { key: 'password', label: '密码', type: 'password' },
+    ],
   },
   slack: {
     id: 'slack',
     name: 'Slack',
     description: '通过 Slack Bot 接入',
     icon: '💜',
-    fields: [],
+    fields: [
+      { key: 'botToken', label: 'Bot Token', type: 'password', required: true },
+    ],
   },
   mattermost: {
     id: 'mattermost',
     name: 'Mattermost',
     description: '通过 Mattermost Bot 接入',
     icon: '🔵',
-    fields: [],
+    fields: [
+      { key: 'botToken', label: 'Bot Token', type: 'password', required: true },
+      { key: 'baseUrl', label: '服务器地址', type: 'text', required: true },
+    ],
   },
   msteams: {
     id: 'msteams',
     name: 'Microsoft Teams',
     description: '通过 Azure Bot 接入',
     icon: '🟦',
-    fields: [],
+    fields: [
+      { key: 'appId', label: 'App ID', type: 'text', required: true },
+      { key: 'appSecret', label: 'App Secret', type: 'password', required: true },
+      { key: 'tenantId', label: 'Tenant ID', type: 'text', required: true },
+    ],
   },
   qqbot: {
     id: 'qqbot',
     name: 'QQ',
     description: '通过 QQ 机器人接入',
     icon: '🐧',
-    fields: [],
+    fields: [
+      { key: 'appId', label: 'App ID', type: 'text', required: true },
+      { key: 'clientSecret', label: 'Client Secret', type: 'password', required: true },
+    ],
   },
   wecom: {
     id: 'wecom',
     name: '企业微信',
     description: '通过企业微信 Bot 接入',
     icon: '💼',
-    fields: [],
+    fields: [
+      { key: 'corpId', label: '企业 ID', type: 'text', required: true },
+      { key: 'agentId', label: 'Agent ID', type: 'text', required: true },
+      { key: 'secret', label: 'Secret', type: 'password', required: true },
+    ],
   },
   whatsapp: {
     id: 'whatsapp',
@@ -706,230 +861,3 @@ const CHANNEL_DEFINITIONS: Record<string, {
     fields: [],
   },
 }
-
-function parseEnvFile(raw: string): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const eqIdx = trimmed.indexOf('=')
-    if (eqIdx === -1) continue
-    const key = trimmed.slice(0, eqIdx).trim()
-    const val = trimmed.slice(eqIdx + 1).trim()
-    if (val) env[key] = val
-  }
-  return env
-}
-
-async function readChannelConfig(channelType: string): Promise<Record<string, any>> {
-  try {
-    // Read from config.yaml
-    const configFile = getActiveConfigPath()
-    const raw = await readFile(configFile, 'utf-8')
-    const config = (YAML.load(raw) as Record<string, any>) || {}
-    const platformConfig = config.platforms?.[channelType] || {}
-
-    // Also check .env for credentials
-    const envFile = getActiveEnvPath()
-    const envRaw = await readFile(envFile, 'utf-8')
-    const envVars = parseEnvFile(envRaw)
-
-    const result: Record<string, any> = { ...platformConfig }
-
-    // Map .env values to config fields
-    const envMap = channelEnvMap[channelType]
-    if (envMap) {
-      for (const [field, envVar] of Object.entries(envMap)) {
-        if (envVars[envVar] !== undefined) {
-          if (envVar.includes('ENABLED') && envVars[envVar] === 'true') {
-            result[field] = true
-          } else if (envVar.includes('PORT')) {
-            result[field] = parseInt(envVars[envVar]) || 0
-          } else {
-            result[field] = envVars[envVar]
-          }
-        }
-      }
-    }
-
-    return result
-  } catch {
-    return {}
-  }
-}
-
-async function saveChannelConfig(channelType: string, config: Record<string, any>): Promise<void> {
-  try {
-    logger.info(`[saveChannelConfig] Starting for channelType=${channelType}, config=${JSON.stringify(config)}`)
-    // Read current config
-    const configFile = getActiveConfigPath()
-    logger.info(`[saveChannelConfig] configFile=${configFile}`)
-    const raw = await readFile(configFile, 'utf-8')
-    const currentConfig = (YAML.load(raw) as Record<string, any>) || {}
-
-    // Initialize platforms if not exists
-    if (!currentConfig.platforms) currentConfig.platforms = {}
-    if (!currentConfig.platforms[channelType]) currentConfig.platforms[channelType] = {}
-
-    // Handle DingTalk special case - write credentials to config.yaml
-    if (channelType === 'dingtalk') {
-      logger.info('[saveChannelConfig] DingTalk branch - will update config.yaml')
-      const platformConfig = currentConfig.platforms[channelType]
-
-      // Write to config.yaml (extra section)
-      if (!platformConfig.extra) platformConfig.extra = {}
-
-      // Handle enabled flag
-      if ('enabled' in config) {
-        platformConfig.enabled = config.enabled
-      }
-
-      // Handle client_id and client_secret
-      if ('clientId' in config) {
-        platformConfig.extra.client_id = config.clientId
-        await saveEnvValue('DINGTALK_CLIENT_ID', config.clientId || '')
-      }
-      if ('clientSecret' in config) {
-        platformConfig.extra.client_secret = config.clientSecret
-        await saveEnvValue('DINGTALK_CLIENT_SECRET', config.clientSecret || '')
-      }
-
-      // Handle webhook settings
-      if ('webhookEnabled' in config) {
-        platformConfig.extra.webhook_enabled = config.webhookEnabled
-        await saveEnvValue('DINGTALK_WEBHOOK_ENABLED', config.webhookEnabled ? 'true' : 'false')
-      }
-      if ('webhookHost' in config) {
-        platformConfig.extra.webhook_host = config.webhookHost
-        await saveEnvValue('DINGTALK_WEBHOOK_HOST', config.webhookHost || '')
-      }
-      if ('webhookPort' in config) {
-        platformConfig.extra.webhook_port = config.webhookPort
-        await saveEnvValue('DINGTALK_WEBHOOK_PORT', String(config.webhookPort || 8644))
-      }
-      if ('webhookToken' in config) {
-        platformConfig.extra.webhook_token = config.webhookToken
-        await saveEnvValue('DINGTALK_WEBHOOK_TOKEN', config.webhookToken || '')
-      }
-      if ('webhookSecret' in config) {
-        platformConfig.extra.webhook_secret = config.webhookSecret
-        await saveEnvValue('DINGTALK_WEBHOOK_SECRET', config.webhookSecret || '')
-      }
-    } else {
-      // For other platforms, write credentials to .env
-      const envMap = channelEnvMap[channelType]
-      if (envMap) {
-        for (const [field, envVar] of Object.entries(envMap)) {
-          if (field in config) {
-            await saveEnvValue(envVar, config[field] || '')
-          }
-        }
-      }
-
-      // Merge remaining config fields
-      for (const [key, value] of Object.entries(config)) {
-        if (key !== 'clientId' && key !== 'clientSecret') {
-          currentConfig.platforms[channelType][key] = value
-        }
-      }
-    }
-
-    // Write config.yaml
-    logger.info(`[saveChannelConfig] Writing config.yaml with dingtalk config: ${JSON.stringify(currentConfig.platforms?.dingtalk)}`)
-    await copyFile(configFile, configFile + '.bak')
-    const yamlStr = YAML.dump(currentConfig, {
-      lineWidth: -1,
-      noRefs: true,
-      quotingType: '"',
-      forceQuotes: true,
-    })
-    logger.info(`[saveChannelConfig] YAML string length: ${yamlStr.length}`)
-    await writeFile(configFile, yamlStr, 'utf-8')
-    logger.info(`[saveChannelConfig] config.yaml written successfully`)
-
-    // Restart gateway to apply changes
-    await restartGateway()
-  } catch (err) {
-    logger.error(`[saveChannelConfig] Error: ${err}`)
-    throw err
-  }
-}
-
-// Hermes Channels routes
-mcpRoutes.get('/api/hermes/channels/configured', async ctx => {
-  try {
-    // Aggregate configured channels from ALL profiles
-    const allConfigs = getAllProfileConfigs()
-    const allChannels = new Set<string>()
-    for (const { path } of allConfigs) {
-      try {
-        const raw = await readFile(path, 'utf-8')
-        const config = (YAML.load(raw) as Record<string, any>) || {}
-        const platforms = config.platforms || {}
-        for (const [channelId, p] of Object.entries(platforms)) {
-          if (p && (Object.keys(p).length > 0 || (p as any).extra || (p as any).enabled)) {
-            allChannels.add(channelId)
-          }
-        }
-      } catch { /* skip profiles without config.yaml */ }
-    }
-    ctx.body = { success: true, channels: Array.from(allChannels).sort() }
-  } catch {
-    ctx.body = { success: false, channels: [] }
-  }
-})
-
-mcpRoutes.get('/api/hermes/channels/:channelType/config', async ctx => {
-  try {
-    const { channelType } = ctx.params
-    const config = await readChannelConfig(channelType)
-    ctx.body = { config }
-  } catch (err: any) {
-    ctx.status = 500
-    ctx.body = { error: err.message }
-  }
-})
-
-mcpRoutes.put('/api/hermes/channels/:channelType/config', async ctx => {
-  try {
-    const { channelType } = ctx.params
-    const config = ctx.request.body as Record<string, any>
-    await saveChannelConfig(channelType, config)
-    ctx.body = { ok: true }
-  } catch (err: any) {
-    ctx.status = 500
-    ctx.body = { error: err.message }
-  }
-})
-
-mcpRoutes.delete('/api/hermes/channels/:channelType/config', async ctx => {
-  try {
-    const { channelType } = ctx.params
-    // Read config and remove platform section
-    const configFile = getActiveConfigPath()
-    const raw = await readFile(configFile, 'utf-8')
-    const currentConfig = (YAML.load(raw) as Record<string, any>) || {}
-
-    if (currentConfig.platforms?.[channelType]) {
-      delete currentConfig.platforms[channelType]
-      if (Object.keys(currentConfig.platforms).length === 0) {
-        delete currentConfig.platforms
-      }
-
-      await copyFile(configFile, configFile + '.bak')
-      const yamlStr = YAML.dump(currentConfig, {
-        lineWidth: -1,
-        noRefs: true,
-        quotingType: '"',
-        forceQuotes: true,
-      })
-      await writeFile(configFile, yamlStr, 'utf-8')
-      await restartGateway()
-    }
-
-    ctx.body = { ok: true }
-  } catch (err: any) {
-    ctx.status = 500
-    ctx.body = { error: err.message }
-  }
-})
