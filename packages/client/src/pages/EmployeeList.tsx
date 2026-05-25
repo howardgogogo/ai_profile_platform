@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Edit, Loader2, Play, Pause, Trash2, Bot } from 'lucide-react'
-import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, updateEmployee } from '../lib/api'
+import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, updateEmployee, connectChatSocket, startGateway } from '../lib/api'
 import type { EmployeeContainerInfo } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
+import { useToast } from '../components/ToastProvider'
 
 interface AIEmployee {
-  id: string
+  id: string  // Actually comes from API as 'name' field
   name: string
   role: string
   avatar: string
@@ -14,6 +15,7 @@ interface AIEmployee {
   bio: string
   status: string
   is_core: boolean
+  gateway?: string
 }
 
 interface EmployeeWithContainer extends AIEmployee {
@@ -23,10 +25,12 @@ interface EmployeeWithContainer extends AIEmployee {
 
 export default function EmployeeList() {
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [employees, setEmployees] = useState<EmployeeWithContainer[]>([])
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [containerDeleteTarget, setContainerDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
   const fetchEmployees = async () => {
@@ -37,6 +41,7 @@ export default function EmployeeList() {
       // 先显示员工列表，不含容器信息
       const initialEmployees = data.employees.map((emp: AIEmployee) => ({
         ...emp,
+        id: emp.id,  // Use profile name (emp.id) as unique identifier, not emp.name (which is alias)
         containerInfo: undefined,
         containerLoading: true,
       }))
@@ -52,7 +57,7 @@ export default function EmployeeList() {
       setEmployees(updatedEmployees)
     } catch (err) {
       console.error('[EmployeeList] Failed to fetch employees:', err)
-      alert('加载员工列表失败')
+      showToast({ message: '加载员工列表失败', type: 'error' })
     } finally {
       console.log('[EmployeeList] finally block, setting loading to false')
       setLoading(false)
@@ -63,6 +68,23 @@ export default function EmployeeList() {
     fetchEmployees()
   }, [])
 
+  // Real-time gateway status updates via Socket.IO
+  useEffect(() => {
+    const socket = connectChatSocket()
+    if (!socket) return
+
+    const handler = (data: { profile: string; running: boolean; port?: number; host?: string }) => {
+      setEmployees(prev => prev.map(emp =>
+        emp.id === data.profile
+          ? { ...emp, gateway: data.running ? 'running' : 'stopped' }
+          : emp
+      ))
+    }
+
+    socket.on('gateway.status', handler)
+    return () => { socket.off('gateway.status', handler) }
+  }, [])
+
   const handleContainerAction = async (employeeId: string, action: 'start' | 'pause' | 'delete') => {
     setActionLoading(employeeId)
     try {
@@ -71,11 +93,8 @@ export default function EmployeeList() {
       } else if (action === 'pause') {
         await pauseEmployeeContainer(employeeId)
       } else if (action === 'delete') {
-        if (!confirm('确定要删除该员工的容器吗？删除后需要重新创建。')) {
-          setActionLoading(null)
-          return
-        }
         await deleteEmployeeContainer(employeeId)
+        setContainerDeleteTarget(null)
       }
       const containerInfo = await getEmployeeContainerInfo(employeeId)
       setEmployees(prev => prev.map(emp =>
@@ -83,7 +102,7 @@ export default function EmployeeList() {
       ))
     } catch (err) {
       console.error(`Failed to ${action} container:`, err)
-      alert(`操作失败：${err}`)
+      showToast({ message: `操作失败：${err}`, type: 'error' })
     } finally {
       setActionLoading(null)
     }
@@ -101,7 +120,7 @@ export default function EmployeeList() {
       setEmployees(prev => prev.filter(emp => emp.id !== employeeId))
     } catch (err) {
       console.error('Failed to delete employee:', err)
-      alert(`删除失败：${err}`)
+      showToast({ message: `删除失败：${err}`, type: 'error' })
     } finally {
       setDeleting(false)
       setDeleteTarget(null)
@@ -152,13 +171,25 @@ export default function EmployeeList() {
     const nextStatus = getNextStatus(emp.status)
     setActionLoading(emp.id)
     try {
+      // If publishing (draft → published or stopped → published), check and start gateway if needed
+      if (nextStatus === 'published' && emp.gateway !== 'running') {
+        try {
+          await startGateway(emp.id)
+          setEmployees(prev => prev.map(e =>
+            e.id === emp.id ? { ...e, gateway: 'running' } : e
+          ))
+        } catch (err) {
+          console.warn('Failed to start gateway:', err)
+        }
+      }
+
       await updateEmployee(emp.id, { status: nextStatus })
       setEmployees(prev => prev.map(e =>
         e.id === emp.id ? { ...e, status: nextStatus } : e
       ))
     } catch (err) {
       console.error('Failed to update employee status:', err)
-      alert(`状态更新失败：${err}`)
+      showToast({ message: `状态更新失败：${err}`, type: 'error' })
     } finally {
       setActionLoading(null)
     }
@@ -219,8 +250,17 @@ export default function EmployeeList() {
         {employees.map(emp => (
           <div
             key={emp.id}
-            className="group rounded-xl bg-bg-secondary/80 backdrop-blur-xl border border-border-subtle p-4 hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
+            className="group relative rounded-xl bg-bg-secondary/80 backdrop-blur-xl border border-border-subtle p-4 hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
           >
+            {/* Gateway status indicator - top right of card */}
+            {emp.gateway && (
+              <div
+                className={`absolute top-3 right-3 w-2.5 h-2.5 rounded-full border-2 border-bg-secondary ${
+                  emp.gateway === 'running' ? 'bg-green-500' : 'bg-red-500'
+                }`}
+                title={emp.gateway === 'running' ? '服务运行中' : '服务已停止'}
+              />
+            )}
             <div className="flex items-start gap-3 mb-3">
               {/* Avatar */}
               <div className="relative shrink-0">
@@ -322,6 +362,16 @@ export default function EmployeeList() {
         loading={deleting}
         onConfirm={() => handleDeleteEmployee(deleteTarget!)}
         onCancel={() => setDeleteTarget(null)}
+      />
+      <ConfirmModal
+        open={!!containerDeleteTarget}
+        title="提示"
+        message="确定要删除该员工的容器吗？删除后需要重新创建。"
+        confirmLabel="确认删除"
+        variant="warning"
+        loading={actionLoading === containerDeleteTarget}
+        onConfirm={() => handleContainerAction(containerDeleteTarget!, 'delete')}
+        onCancel={() => setContainerDeleteTarget(null)}
       />
     </div>
   )

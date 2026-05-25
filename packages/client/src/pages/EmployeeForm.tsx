@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -17,9 +17,11 @@ import {
   Upload,
   FileText,
   Trash2,
+  ChevronDown,
 } from 'lucide-react'
 import { useToast } from '../components/ToastProvider'
 import SearchableSelect from '../components/SearchableSelect'
+import ConfirmModal from '../components/ConfirmModal'
 import {
   getEmployee,
   updateEmployee,
@@ -30,6 +32,7 @@ import {
   getEmployeeChannelDefinitions,
   getEmployeeChannels,
   saveEmployeeChannelConfig,
+  deleteEmployeeChannelConfig,
   getEmployeeModelConfig,
   setEmployeeModelConfig,
   listMCPServers,
@@ -81,17 +84,22 @@ interface ChannelConfig {
 }
 
 interface ChannelDefinition {
+  id: string
   name: string
+  description: string
+  icon: string
   fields: Array<{
     key: string
     label: string
-    type: 'text' | 'password' | 'email' | 'number'
-    required: boolean
+    type: 'text' | 'password' | 'email' | 'number' | 'boolean'
+    required?: boolean
     hint?: string
   }>
 }
 
 type TabKey = 'basic' | 'persona' | 'skills' | 'mcp' | 'channel' | 'model' | 'knowledge' | 'history'
+
+const personaToneOptions = ['随和', '正式', '幽默', '温暖', '专业']
 
 interface EmployeeFormData {
   id: string
@@ -121,12 +129,28 @@ export default function EmployeeForm() {
   const [saving, setSaving] = useState(false)
   const [activeTab, setActiveTab] = useState<TabKey>('basic')
   const [editing, setEditing] = useState(true)
+  const [personaToneOpen, setPersonaToneOpen] = useState(false)
+  const personaToneRef = useRef<HTMLDivElement>(null)
 
   const [skills, setSkills] = useState<Skill[]>([])
   const [mcpServers, setMcpServers] = useState<MCPServer[]>([])
   const [availableModels, setAvailableModels] = useState<ModelChoice[]>([])
   const [channelDefinitions, setChannelDefinitions] = useState<Record<string, ChannelDefinition>>({})
   const [channelConfigs, setChannelConfigs] = useState<Record<string, ChannelConfig>>({})
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (personaToneRef.current && !personaToneRef.current.contains(e.target as Node)) {
+        setPersonaToneOpen(false)
+      }
+    }
+
+    if (personaToneOpen) {
+      document.addEventListener('mousedown', handleClickOutside)
+    }
+
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [personaToneOpen])
 
   const [formData, setFormData] = useState<EmployeeFormData>({
     id: '',
@@ -153,12 +177,14 @@ export default function EmployeeForm() {
 
   // Channel config modal
   const [configuringChannel, setConfiguringChannel] = useState<string | null>(null)
-  const [configFormData, setConfigFormData] = useState<Record<string, string>>({})
+  const [configFormData, setConfigFormData] = useState<Record<string, string | boolean>>({})
   const [configSaving, setConfigSaving] = useState(false)
 
   // Knowledge base
   const [knowledgeFiles, setKnowledgeFiles] = useState<KnowledgeFile[]>([])
   const [uploading, setUploading] = useState(false)
+  const [deleteKnowledgeTarget, setDeleteKnowledgeTarget] = useState<string | null>(null)
+  const [deletingKnowledge, setDeletingKnowledge] = useState(false)
 
   // Avatar upload
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
@@ -166,14 +192,36 @@ export default function EmployeeForm() {
   // Load employee data for edit mode
   useEffect(() => {
     // Load available models for both modes
-    listModels().then(data => {
+    const modelsPromise = listModels().then(data => {
       const models = (data.models || []).map((m: any) => ({
         id: m.id,
         name: m.name,
         provider: m.provider,
       }))
-      setAvailableModels(models)
-    }).catch(console.error)
+      const configuredDefaultModel = data.configuredModel
+        ? models.find(model => model.id === data.configuredModel) || {
+          id: data.configuredModel,
+          name: data.configuredModel,
+          provider: '',
+        }
+        : null
+      setAvailableModels(
+        configuredDefaultModel && !models.some(model => model.id === configuredDefaultModel.id)
+          ? [...models, configuredDefaultModel]
+          : models,
+      )
+      if (configuredDefaultModel) {
+        setFormData(prev => prev.model_id ? prev : {
+          ...prev,
+          model_id: configuredDefaultModel.id,
+          provider_name: configuredDefaultModel.provider,
+        })
+      }
+      return configuredDefaultModel
+    }).catch(err => {
+      console.error(err)
+      return null
+    })
 
     if (!isEditMode) {
       // Load available skills and MCP servers for create mode
@@ -198,7 +246,7 @@ export default function EmployeeForm() {
         })
         .catch(err => console.error('Failed to load MCP servers:', err))
 
-      getEmployeeChannelDefinitions(employeeId)
+      getEmployeeChannelDefinitions(formData.id || 'new')
         .then(channelDefData => {
           setChannelDefinitions(channelDefData.channels || {})
         })
@@ -214,13 +262,14 @@ export default function EmployeeForm() {
         const empData = await getEmployee(id)
 
         // Load other data in parallel, but handle errors independently
-        const [skillsData, mcpData, channelDefData, channelConfigData, modelData, knowledgeData] = await Promise.all([
+        const [skillsData, mcpData, channelDefData, channelConfigData, modelData, knowledgeData, fallbackDefaultModel] = await Promise.all([
           listSkills().catch(() => []),
           getEmployeeMCPServers(id).catch(() => ({ servers: [] })),
           getEmployeeChannelDefinitions(id).catch(() => ({ channels: {} })),
           getEmployeeChannels(id).catch(() => ({ channels: [] })),
           getEmployeeModelConfig(id).catch(() => ({ provider_name: '', model_id: '', token_budget: null })),
           fetchJSON<{ files: KnowledgeFile[] }>(`/api/hermes/profiles/${encodeURIComponent(id)}/knowledge`).catch(() => ({ files: [] })),
+          modelsPromise,
         ])
 
         // Set form data from employee
@@ -237,8 +286,8 @@ export default function EmployeeForm() {
           expertise: (empData.expertise_domains || []).join(', '),
           is_core: empData.is_core || false,
           status: empData.status || 'draft',
-          provider_name: modelData.provider_name || '',
-          model_id: modelData.model_id || '',
+          provider_name: modelData.provider_name || fallbackDefaultModel?.provider || '',
+          model_id: modelData.model_id || fallbackDefaultModel?.id || '',
           token_budget: modelData.token_budget?.toString() || '',
         })
 
@@ -341,10 +390,14 @@ export default function EmployeeForm() {
     const config = channelConfigs[channelType]
     const def = channelDefinitions[channelType]
 
-    const initialData: Record<string, string> = {}
+    const initialData: Record<string, string | boolean> = {}
     if (def?.fields) {
       for (const field of def.fields) {
-        initialData[field.key] = (config?.config?.[field.key] as string) || ''
+        if (field.type === 'boolean') {
+          initialData[field.key] = !!(config?.config?.[field.key])
+        } else {
+          initialData[field.key] = (config?.config?.[field.key] as string) || ''
+        }
       }
     }
 
@@ -460,8 +513,8 @@ export default function EmployeeForm() {
 
   const handleDeleteKnowledge = async (fileId: string) => {
     if (!id) return
-    if (!confirm('确定要删除这个文件吗？')) return
 
+    setDeletingKnowledge(true)
     try {
       await fetchJSON(
         `/api/hermes/profiles/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(fileId)}`,
@@ -470,9 +523,13 @@ export default function EmployeeForm() {
         }
       )
       setKnowledgeFiles(prev => prev.filter(f => f.id !== fileId))
+      setDeleteKnowledgeTarget(null)
+      showToast({ message: '文件已删除', type: 'success' })
     } catch (err) {
       console.error('Failed to delete file:', err)
       showToast({ message: '删除失败，请稍后重试', type: 'error' })
+    } finally {
+      setDeletingKnowledge(false)
     }
   }
 
@@ -559,11 +616,29 @@ export default function EmployeeForm() {
         for (const channelId of selectedChannels) {
           if (!currentEnabledIds.has(channelId)) {
             await saveEmployeeChannelConfig(id, channelId, { enabled: true, config: currentChannels[channelId]?.config || {} })
+            // Update state to reflect enable so subsequent operations work correctly
+            setChannelConfigs(prev => {
+              const next = { ...prev }
+              if (next[channelId]) {
+                next[channelId] = { ...next[channelId], enabled: true }
+              } else {
+                next[channelId] = { channel_type: channelId, enabled: true, config: currentChannels[channelId]?.config || {} }
+              }
+              return next
+            })
           }
         }
         for (const channelId of currentEnabledIds) {
           if (!selectedChannels.has(channelId)) {
             await deleteEmployeeChannelConfig(id, channelId)
+            // Update state to reflect deletion so re-enable works correctly
+            setChannelConfigs(prev => {
+              const next = { ...prev }
+              if (next[channelId]) {
+                next[channelId] = { ...next[channelId], enabled: false }
+              }
+              return next
+            })
           }
         }
 
@@ -653,7 +728,6 @@ export default function EmployeeForm() {
     { key: 'mcp', label: 'MCP', icon: Cpu },
     { key: 'channel', label: '渠道', icon: Radio },
     { key: 'model', label: '模型', icon: Zap },
-    { key: 'knowledge', label: '知识库', icon: Book },
     { key: 'history', label: '会话记录', icon: MessageSquare },
   ]
 
@@ -912,47 +986,6 @@ export default function EmployeeForm() {
                 </div>
               </div>
               <div className="pt-4 border-t border-border-subtle">
-                <label className="block text-sm font-medium text-text-tertiary mb-2">员工状态</label>
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="status"
-                      value="draft"
-                      checked={formData.status === 'draft'}
-                      onChange={handleChange}
-                      disabled={!editing}
-                      className="w-4 h-4 text-primary border-border-subtle focus:ring-primary/20"
-                    />
-                    <span className="text-sm text-text-primary">待上架</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="status"
-                      value="published"
-                      checked={formData.status === 'published'}
-                      onChange={handleChange}
-                      disabled={!editing}
-                      className="w-4 h-4 text-primary border-border-subtle focus:ring-primary/20"
-                    />
-                    <span className="text-sm text-text-primary">已发布</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="status"
-                      value="paused"
-                      checked={formData.status === 'paused'}
-                      onChange={handleChange}
-                      disabled={!editing}
-                      className="w-4 h-4 text-primary border-border-subtle focus:ring-primary/20"
-                    />
-                    <span className="text-sm text-text-primary">已暂停</span>
-                  </label>
-                </div>
-              </div>
-              <div className="pt-4 border-t border-border-subtle">
                 <label className="flex items-center gap-2 text-sm text-text-secondary">
                   <input
                     type="checkbox"
@@ -985,19 +1018,41 @@ export default function EmployeeForm() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-text-tertiary mb-1.5">沟通风格</label>
-                  <select
-                    name="persona_tone"
-                    value={formData.persona_tone}
-                    onChange={handleChange}
-                    className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
-                    disabled={!editing}
-                  >
-                    <option value="随和">随和</option>
-                    <option value="正式">正式</option>
-                    <option value="幽默">幽默</option>
-                    <option value="温暖">温暖</option>
-                    <option value="专业">专业</option>
-                  </select>
+                  <div ref={personaToneRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => editing && setPersonaToneOpen(open => !open)}
+                      disabled={!editing}
+                      className="w-full flex items-center justify-between rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-left outline-none transition-all disabled:opacity-50 focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    >
+                      <span className="text-text-primary">{formData.persona_tone}</span>
+                      <ChevronDown
+                        size={16}
+                        className={`text-text-tertiary transition-transform ${personaToneOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+
+                    {personaToneOpen && (
+                      <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-xl bg-bg-secondary border border-border-medium shadow-xl">
+                        {personaToneOptions.map(option => (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => {
+                              setFormData(prev => ({ ...prev, persona_tone: option }))
+                              setPersonaToneOpen(false)
+                            }}
+                            className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-text-primary hover:bg-bg-tertiary transition-colors"
+                          >
+                            <span>{option}</span>
+                            {option === formData.persona_tone && (
+                              <span className="ml-auto rounded-lg bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">已选</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-text-tertiary mb-1.5">性格标签</label>
@@ -1296,7 +1351,7 @@ export default function EmployeeForm() {
                         </div>
                       </div>
                       <button
-                        onClick={() => handleDeleteKnowledge(file.id)}
+                        onClick={() => setDeleteKnowledgeTarget(file.id)}
                         className="p-2 rounded-lg text-text-tertiary hover:text-error hover:bg-error-bg transition-all"
                       >
                         <Trash2 size={16} />
@@ -1396,41 +1451,59 @@ export default function EmployeeForm() {
             <div className="space-y-4">
               {channelDefinitions[configuringChannel].fields.map(field => (
                 <div key={field.key}>
-                  <label className="block text-xs font-medium text-text-tertiary mb-1.5">
-                    {field.label} {field.required && <span className="text-error">*</span>}
-                  </label>
-                  {field.type === 'password' ? (
-                    <input
-                      type="password"
-                      value={configFormData[field.key] || ''}
-                      onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
-                      className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
-                      placeholder={`请输入${field.label}`}
-                    />
-                  ) : field.type === 'email' ? (
-                    <input
-                      type="email"
-                      value={configFormData[field.key] || ''}
-                      onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
-                      className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
-                      placeholder={`请输入${field.label}`}
-                    />
-                  ) : field.type === 'number' ? (
-                    <input
-                      type="number"
-                      value={configFormData[field.key] || ''}
-                      onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
-                      className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
-                      placeholder={`请输入${field.label}`}
-                    />
+                  {field.type === 'boolean' ? (
+                    <label className="flex items-center justify-between">
+                      <div>
+                        <span className="text-sm font-medium text-text-primary">{field.label}</span>
+                        {field.hint && <p className="text-xs text-text-tertiary mt-0.5">{field.hint}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setConfigFormData({ ...configFormData, [field.key]: !configFormData[field.key] })}
+                        className={`h-6 w-11 rounded-full transition-colors ${configFormData[field.key] ? 'bg-primary' : 'bg-bg-tertiary'}`}
+                      >
+                        <div className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${configFormData[field.key] ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                      </button>
+                    </label>
                   ) : (
-                    <input
-                      type="text"
-                      value={configFormData[field.key] || ''}
-                      onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
-                      className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
-                      placeholder={`请输入${field.label}`}
-                    />
+                    <>
+                      <label className="block text-xs font-medium text-text-tertiary mb-1.5">
+                        {field.label} {field.required && <span className="text-error">*</span>}
+                      </label>
+                      {field.type === 'password' ? (
+                        <input
+                          type="password"
+                          value={(configFormData[field.key] as string) || ''}
+                          onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
+                          className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
+                          placeholder={`请输入${field.label}`}
+                        />
+                      ) : field.type === 'email' ? (
+                        <input
+                          type="email"
+                          value={(configFormData[field.key] as string) || ''}
+                          onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
+                          className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
+                          placeholder={`请输入${field.label}`}
+                        />
+                      ) : field.type === 'number' ? (
+                        <input
+                          type="number"
+                          value={(configFormData[field.key] as string) || ''}
+                          onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
+                          className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
+                          placeholder={`请输入${field.label}`}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={(configFormData[field.key] as string) || ''}
+                          onChange={e => setConfigFormData({ ...configFormData, [field.key]: e.target.value })}
+                          className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
+                          placeholder={`请输入${field.label}`}
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               ))}
@@ -1456,7 +1529,16 @@ export default function EmployeeForm() {
         </div>
       )}
 
-      {/* Confirm Dialog */}
+      <ConfirmModal
+        open={!!deleteKnowledgeTarget}
+        title="提示"
+        message="确定要删除这个文件吗？"
+        confirmLabel="确认删除"
+        variant="warning"
+        loading={deletingKnowledge}
+        onConfirm={() => handleDeleteKnowledge(deleteKnowledgeTarget!)}
+        onCancel={() => setDeleteKnowledgeTarget(null)}
+      />
     </div>
   )
 }

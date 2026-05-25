@@ -31,7 +31,7 @@ export async function list(ctx: any) {
         const avatarUrl = getAvatarUrl(profile.name, token)
         return {
           ...profile,
-          avatar: avatarUrl,
+          avatar: avatarUrl || metadata?.avatar || '',
           alias: metadata?.alias || '',
           role: metadata?.role || '',
           description: metadata?.description || '',
@@ -74,7 +74,7 @@ export async function get(ctx: any) {
     ctx.body = {
       employee: {
         ...profile,
-        avatar: avatarUrl,
+        avatar: avatarUrl || metadata?.avatar || '',
         alias: metadata?.alias || '',
         role: metadata?.role || '',
         description: metadata?.description || '',
@@ -116,6 +116,7 @@ export async function update(ctx: any) {
     if (body.alias !== undefined) metadata.alias = body.alias
     if (body.name !== undefined) metadata.alias = body.name  // name from client -> alias in metadata
     if (body.role !== undefined) metadata.role = body.role  // save role if provided
+    if (body.avatar !== undefined) metadata.avatar = body.avatar
     if (body.description !== undefined) metadata.description = body.description
     if (body.keywords !== undefined) metadata.keywords = body.keywords
     if (body.personality !== undefined) metadata.personality = body.personality
