@@ -26,6 +26,10 @@ export default function AIStaffCarousel({
     // Determine direction for animation
     setSlideDir(index > currentIndex ? 'right' : 'left')
     setIsTransitioning(true)
+    // Clear input when switching to a different card
+    if (index !== currentIndex) {
+      setMessage('')
+    }
     setCurrentIndex(index)
     // Only pause autoplay if user explicitly interacted (clicked nav arrow), not from auto-advance
     if (fromUser) {

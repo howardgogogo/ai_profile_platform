@@ -20,7 +20,6 @@ import {
   Loader2,
   ChevronDown,
   Menu,
-  Share,
 } from 'lucide-react'
 
 interface NavItem {
@@ -51,7 +50,6 @@ const navSections: NavSection[] = [
       { to: '/skills', icon: Zap, label: '技能管理', adminOnly: true },
       { to: '/mcp', icon: Cpu, label: 'MCP 服务', adminOnly: true },
       { to: '/models', icon: Cpu, label: '模型配置', adminOnly: true },
-      { to: '/channels', icon: Share, label: '渠道配置', adminOnly: true },
       { to: '/settings', icon: Settings, label: '系统设置', adminOnly: true },
     ],
   },
