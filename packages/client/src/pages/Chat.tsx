@@ -542,6 +542,9 @@ export default function Chat() {
   }
 
   const loadSession = async (key: string) => {
+    // Clear all streaming state when switching sessions to prevent stale thinking bubble
+    setStreamingText('')
+    setSending(false)
     activeSessionKeyRef.current = key
     setActiveSessionKey(key)
     setChatLoading(true)
@@ -556,7 +559,12 @@ export default function Chat() {
       try {
         const detail = await getSession(key)
         if (detail.messages && detail.messages.length > 0) {
-          setMessages(detail.messages)
+          // Filter out tool messages and empty content for display
+          const filteredMessages = detail.messages.filter(
+            (msg: any) => (msg.role === 'user' || msg.role === 'assistant') &&
+                         msg.content && msg.content.trim()
+          )
+          setMessages(filteredMessages)
         }
       } catch (err: any) {
         console.error('Failed to load employee session:', err)
@@ -566,7 +574,12 @@ export default function Chat() {
       try {
         const detail = await getSession(key)
         if (detail.messages && detail.messages.length > 0) {
-          setMessages(detail.messages)
+          // Filter out tool messages and empty content for display
+          const filteredMessages = detail.messages.filter(
+            (msg: any) => (msg.role === 'user' || msg.role === 'assistant') &&
+                         msg.content && msg.content.trim()
+          )
+          setMessages(filteredMessages)
         }
       } catch (err: any) {
         setError(err?.message || '加载会话失败')
