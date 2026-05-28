@@ -291,8 +291,9 @@ export default function EmployeeForm() {
           token_budget: modelData.token_budget?.toString() || '',
         })
 
-        // Map skills with enabled status
+        // Map skills with enabled status (both enabled and disabled from employee.yaml)
         const empSkillNames = new Set((empData as any).skills?.map((s: any) => s.name) || [])
+        const empEnabledSkillNames = new Set((empData as any).skills?.filter((s: any) => s.enabled).map((s: any) => s.name) || [])
         // Keep skills that are: 1) not globally disabled, OR 2) already assigned to this employee
         const mappedSkills = (skillsData || [])
           .filter((s: any) => s.disabled !== true || empSkillNames.has(s.name))
@@ -301,10 +302,10 @@ export default function EmployeeForm() {
             name: s.name,
             description: s.description || '',
             icon: 'wrench',
-            enabled: empSkillNames.has(s.name),
+            enabled: empEnabledSkillNames.has(s.name),
           }))
         setSkills(mappedSkills)
-        setSelectedSkills(new Set((empData as any).skills?.map((s: any) => s.name) || []))
+        setSelectedSkills(empEnabledSkillNames)
 
         // Load all MCP servers for edit mode
         const allMcpData = await listMCPServers().catch(() => ({ servers: [] }))
@@ -578,13 +579,25 @@ export default function EmployeeForm() {
         employeeId = id
 
         // Update skills
+        // Use selectedSkills as source of truth - call assignSkill for each selected skill
+        // regardless of current skill.enabled state (which may be stale from loadEmployee)
+        console.log('[DEBUG] selectedSkills:', Array.from(selectedSkills))
+        console.log('[DEBUG] skills state:', skills.map(s => ({ id: s.id, enabled: s.enabled })))
+        for (const skillId of selectedSkills) {
+          const skillInState = skills.find(s => s.id === skillId)
+          if (!skillInState || !skillInState.enabled) {
+            console.log('[DEBUG] calling assignSkill for:', skillId, 'skillInState=', !!skillInState, 'enabled=', skillInState?.enabled)
+            await assignSkill(id, skillId, true)
+          }
+        }
+        // Remove skills that were deselected
         for (const skill of skills) {
-          if (selectedSkills.has(skill.id) && !skill.enabled) {
-            await assignSkill(id, skill.id, true)
-          } else if (!selectedSkills.has(skill.id) && skill.enabled) {
+          if (!selectedSkills.has(skill.id) && skill.enabled) {
+            console.log('[DEBUG] calling removeSkill:', skill.id)
             await removeSkill(id, skill.id)
           }
         }
+        console.log('[DEBUG] skills loop done')
 
         // Update MCP servers
         const bindings = await fetchJSON<{ bindings: Array<{ id: string; server_id: string }> }>(

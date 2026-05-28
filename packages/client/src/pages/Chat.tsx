@@ -33,6 +33,8 @@ import {
   fetchJSON,
   listEmployees,
   connectChatSocket,
+  visibleAssistantContent,
+  visibleSessionMessages,
 } from '../lib/api'
 import type { SessionDetail, Session } from '../lib/api'
 import {
@@ -85,6 +87,8 @@ interface ConversationItem {
   actual_cost_usd: number | null
   cost_status: string
   preview: string
+  snippet?: string
+  matched_message_id?: number | null
   is_active: boolean
   thread_session_count: number
   // Legacy compatibility fields (may not exist in actual response)
@@ -98,6 +102,56 @@ interface ConversationItem {
 interface ConversationsResult {
   sessions: ConversationItem[]
   total: number
+}
+
+interface EarlierItem {
+  id: string
+  preview?: string | null
+  title?: string | null
+  updated_at?: string | null
+  last_active?: number
+  started_at?: number
+  isSession: boolean
+  sessionData?: Session
+  convData?: ConversationItem
+}
+
+function normalizeSearchText(value: unknown): string {
+  return typeof value === 'string' ? value.toLowerCase() : ''
+}
+
+function itemMatchesSearch(item: EarlierItem, query: string): boolean {
+  const normalizedQuery = query.trim().toLowerCase()
+  if (!normalizedQuery) return true
+
+  const fields = [
+    item.id,
+    item.title,
+    item.preview,
+    item.sessionData?.key,
+    item.sessionData?.title,
+    item.sessionData?.preview,
+    item.convData?.title,
+    item.convData?.preview,
+    item.convData?.snippet,
+  ]
+
+  return fields.some(field => normalizeSearchText(field).includes(normalizedQuery))
+}
+
+function isItemForEmployee(item: EarlierItem, employeeId: string): boolean {
+  if (!employeeId) return true
+  return getAgentIdFromKey(item.id) === employeeId
+}
+
+function isWorkingItem(item: EarlierItem, workingSessions: Set<string>): boolean {
+  return item.isSession && item.sessionData ? workingSessions.has(item.sessionData.key) : workingSessions.has(item.id)
+}
+
+function sortEarlierItems(a: EarlierItem, b: EarlierItem): number {
+  const aTime = a.updated_at ? new Date(a.updated_at).getTime() : (a.last_active ? a.last_active * 1000 : 0)
+  const bTime = b.updated_at ? new Date(b.updated_at).getTime() : (b.last_active ? b.last_active * 1000 : 0)
+  return bTime - aTime
 }
 
 function isImageFile(file: File): boolean {
@@ -121,9 +175,13 @@ function getUploadDir(agentId: string): string {
   return `workspace-${agentId}/uploads`
 }
 
-function formatTime(iso: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
+function formatTime(isoOrTimestamp: string | number | null): string {
+  if (!isoOrTimestamp) return ''
+  const num = Number(isoOrTimestamp)
+  // Detect seconds vs milliseconds: seconds are 10 digits (~1.7e12), milliseconds are 13 digits (~1.7e15)
+  const isSeconds = num > 1e9 && num < 1e13
+  const d = isSeconds ? new Date(num * 1000) : new Date(isoOrTimestamp)
+  if (isNaN(d.getTime())) return ''
   const now = new Date()
   const isToday = d.toDateString() === now.toDateString()
   const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -131,11 +189,11 @@ function formatTime(iso: string | null): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${time}`
 }
 
-async function loadSessionMessages(key: string): Promise<any[]> {
+async function loadSessionMessages(key: string): Promise<SessionDetail['messages']> {
   // All messages are stored in Hermes sessions, regardless of session type
   try {
     const detail = await getSession(key)
-    return detail.messages || []
+    return visibleSessionMessages(detail.messages || [])
   } catch {
     return []
   }
@@ -159,11 +217,15 @@ export default function Chat() {
   const [error, setError] = useState('')
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
   const [displayedText, setDisplayedText] = useState('')
+  const [transientToolName, setTransientToolName] = useState('')
+  const [workingSessions, setWorkingSessions] = useState<Set<string>>(new Set())
+  const rawStreamTextRef = useRef('')
   const targetTextRef = useRef('')
   const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const setStreamingText = useCallback((text: string) => {
     if (!text) {
+      rawStreamTextRef.current = ''
       targetTextRef.current = ''
       setDisplayedText('')
       if (typewriterTimerRef.current) {
@@ -258,7 +320,13 @@ export default function Chat() {
     setSessionsLoading(true)
     try {
       const result = await listSessions()
-      setSessions(result)
+      // Sort by updated_at descending (most recent first)
+      const sorted = [...result].sort((a, b) => {
+        const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0
+        const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0
+        return bTime - aTime
+      })
+      setSessions(sorted)
     } catch {
       setSessions([])
     } finally {
@@ -544,7 +612,9 @@ export default function Chat() {
   const loadSession = async (key: string) => {
     // Clear all streaming state when switching sessions to prevent stale thinking bubble
     setStreamingText('')
+    setTransientToolName('')
     setSending(false)
+    sseCompletedRef.current = false
     activeSessionKeyRef.current = key
     setActiveSessionKey(key)
     setChatLoading(true)
@@ -558,30 +628,18 @@ export default function Chat() {
       // Messages are stored in Hermes sessions, not employee sessions API
       try {
         const detail = await getSession(key)
-        if (detail.messages && detail.messages.length > 0) {
-          // Filter out tool messages and empty content for display
-          const filteredMessages = detail.messages.filter(
-            (msg: any) => (msg.role === 'user' || msg.role === 'assistant') &&
-                         msg.content && msg.content.trim()
-          )
-          setMessages(filteredMessages)
-        }
+        setMessages(visibleSessionMessages(detail.messages || []))
       } catch (err: any) {
         console.error('Failed to load employee session:', err)
+        setMessages([])
       }
     } else {
       // Load from OpenClaw sessions API
       try {
         const detail = await getSession(key)
-        if (detail.messages && detail.messages.length > 0) {
-          // Filter out tool messages and empty content for display
-          const filteredMessages = detail.messages.filter(
-            (msg: any) => (msg.role === 'user' || msg.role === 'assistant') &&
-                         msg.content && msg.content.trim()
-          )
-          setMessages(filteredMessages)
-        }
+        setMessages(visibleSessionMessages(detail.messages || []))
       } catch (err: any) {
+        setMessages([])
         setError(err?.message || '加载会话失败')
       }
     }
@@ -782,66 +840,128 @@ export default function Chat() {
     // Extract profile (employeeId) from active session for multi-gateway routing
     const agentId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : 'main'
     const profile = agentId === 'main' ? undefined : agentId
-    const socket = connectChatSocket(profile)
+    const sessionId = activeSessionKey || activeSessionKeyRef.current
+    const socket = connectChatSocket(profile, sessionId)
     if (!socket) return
+
+    const handleResumed = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+
+      if (data.messages && data.messages.length > 0) {
+        setMessages(visibleSessionMessages(data.messages))
+      }
+
+      sseCompletedRef.current = !data.isWorking
+      if (data.isWorking) {
+        setSending(true)
+        setWorkingSessions(prev => new Set(prev).add(data.session_id))
+      } else {
+        setWorkingSessions(prev => {
+          const next = new Set(prev)
+          next.delete(data.session_id)
+          return next
+        })
+      }
+    }
 
     const handleRunStarted = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id === currentKey || !currentKey) {
         setStreamingText('')
+        setTransientToolName('')
         setSending(true)
       }
+      // Track all working sessions regardless of current view
+      setWorkingSessions(prev => new Set(prev).add(data.session_id))
     }
 
     const handleMessageDelta = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
+      if (sseCompletedRef.current) return
       const delta = typeof data.delta === 'string' ? data.delta : data.delta?.content
       if (delta) {
-        const currentText = targetTextRef.current || ''
-        targetTextRef.current = currentText + delta
-        setStreamingText(targetTextRef.current)
+        const nextText = (rawStreamTextRef.current || '') + delta
+        const visibleText = visibleAssistantContent(nextText, { streaming: true })
+        rawStreamTextRef.current = nextText
+        setTransientToolName('')
+        setStreamingText(visibleText)
       }
     }
 
     const handleRunCompleted = (data: any) => {
+      // Remove from working sessions regardless of current view
+      setWorkingSessions(prev => {
+        const next = new Set(prev)
+        next.delete(data.session_id)
+        return next
+      })
+
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (!currentKey || data.session_id !== currentKey) return
-
+      if (sseCompletedRef.current) return
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
-      sseFinalTimerRef.current = setTimeout(() => {
-        loadSessionMessages(currentKey).then((messages) => {
-          setMessages(messages)
-          setStreamingText('')
-          setSending(false)
-          sseCompletedRef.current = true
-        }).catch(() => {
-          setStreamingText('')
-          setSending(false)
-          sseCompletedRef.current = true
-        })
-      }, 1000)
+      loadSessionMessages(currentKey).then((messages) => {
+        setMessages(messages)
+        setStreamingText('')
+        setTransientToolName('')
+        setSending(false)
+        sseCompletedRef.current = true
+      }).catch(() => {
+        setStreamingText('')
+        setTransientToolName('')
+        setSending(false)
+        sseCompletedRef.current = true
+      })
     }
 
     const handleRunError = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
 
+      setWorkingSessions(prev => {
+        const next = new Set(prev)
+        next.delete(data.session_id)
+        return next
+      })
+
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
       setStreamingText('')
+      setTransientToolName('')
       setSending(false)
       sseCompletedRef.current = true
       setError(data.error?.message || 'Chat error')
+    }
+
+    const handleToolStarted = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      setStreamingText('')
+      setTransientToolName(data.tool || data.name || '调用工具')
+      setSending(true)
+    }
+
+    const handleToolCompleted = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      const toolName = data.tool || data.name
+      if (toolName) setTransientToolName(toolName)
     }
 
     const handleRunQueued = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
       setSending(true)
+      // Track all working sessions regardless of current view
+      setWorkingSessions(prev => new Set(prev).add(data.session_id))
     }
 
+    socket.on('resumed', handleResumed)
     socket.on('run.started', handleRunStarted)
     socket.on('message.delta', handleMessageDelta)
+    socket.on('tool.started', handleToolStarted)
+    socket.on('tool.completed', handleToolCompleted)
     socket.on('run.completed', handleRunCompleted)
     socket.on('run.error', handleRunError)
     socket.on('run.failed', handleRunError)
@@ -850,8 +970,11 @@ export default function Chat() {
     return () => {
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
       if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current)
+      socket.off('resumed', handleResumed)
       socket.off('run.started', handleRunStarted)
       socket.off('message.delta', handleMessageDelta)
+      socket.off('tool.started', handleToolStarted)
+      socket.off('tool.completed', handleToolCompleted)
       socket.off('run.completed', handleRunCompleted)
       socket.off('run.error', handleRunError)
       socket.off('run.failed', handleRunError)
@@ -1046,15 +1169,15 @@ export default function Chat() {
             </div>
           ) : (
             <>
-              {/* Current Sessions - hide when searching or employee filter is active */}
-              {sessions.length > 0 && employeeFilter === '' && searchQuery.trim() === '' && (
+              {/* Current Working Sessions - only show sessions that are currently being worked on */}
+              {workingSessions.size > 0 && employeeFilter === '' && searchQuery.trim() === '' && (
                 <div className="mb-4">
                   <div className="flex items-center gap-2 mb-2 px-2">
                     <Clock size={12} className="text-text-tertiary" />
                     <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider">当前会话</span>
                   </div>
                   <div className="space-y-1">
-                    {sessions.map(session => {
+                    {sessions.filter(s => workingSessions.has(s.key)).map(session => {
                       const isActive = activeSessionKey === session.key
                       const isRenaming = renamingSessionKey === session.key
 
@@ -1079,42 +1202,43 @@ export default function Chat() {
                               className="w-full rounded-lg bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary outline-none ring-2 ring-primary/20"
                             />
                           ) : (
-                            <button
-                              onClick={() => {
-                                loadSession(session.key)
-                                setSearchParams({ session: session.key })
-                              }}
-                              className="w-full text-left p-2.5 pr-8"
-                            >
-                              {(() => {
-                                const employeeId = getAgentIdFromKey(session.key)
-                                const emp = employeeAvatarMap[employeeId]
-                                return (
-                                  <div className="flex items-center gap-2 mb-1">
-                                    {emp?.avatar ? (
-                                      <img
-                                        src={emp.avatar}
-                                        alt={emp.name}
-                                        className="h-5 w-5 rounded-full object-cover"
-                                      />
-                                    ) : (
-                                      <span className="text-xs">{emp?.emoji || '🤖'}</span>
-                                    )}
-                                  </div>
-                                )
-                              })()}
-                              <div className="text-xs font-medium text-text-primary truncate">
-                                {session.title || session.key.split(':').pop() || '未命名会话'}
-                              </div>
-                              <div className="flex items-center gap-2 mt-1">
-                                <span className="text-[10px] text-text-tertiary">
-                                  {formatTime(session.updated_at)}
-                                </span>
-                                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] text-primary font-medium">
-                                  {getAgentIdFromKey(session.key)}
-                                </span>
-                              </div>
-                            </button>
+                            <div className="flex items-center">
+                              <Loader2 size={16} className="animate-spin text-orange-500 shrink-0 ml-2" />
+                              <button
+                                onClick={() => {
+                                  loadSession(session.key)
+                                  setSearchParams({ session: session.key })
+                                }}
+                                className="flex-1 text-left p-2 pr-8"
+                              >
+                                {(() => {
+                                  const employeeId = getAgentIdFromKey(session.key)
+                                  const emp = employeeAvatarMap[employeeId]
+                                  return (
+                                    <>
+                                      <div className="flex items-center gap-2 mb-1">
+                                        {emp?.avatar ? (
+                                          <img
+                                            src={emp.avatar}
+                                            alt={emp.name}
+                                            className="h-5 w-5 rounded-full object-cover"
+                                          />
+                                        ) : (
+                                          <span className="text-xs">{emp?.emoji || '🤖'}</span>
+                                        )}
+                                        <span className="text-xs font-medium text-text-primary truncate">{emp?.name || employeeId}</span>
+                                      </div>
+                                      <div className="text-[10px] text-text-tertiary truncate">
+                                        {session.preview || session.title || '未命名会话'}
+                                      </div>
+                                      <div className="text-[9px] text-text-tertiary mt-1">
+                                        {formatTime(session.updated_at)}
+                                      </div>
+                                    </>
+                                  )
+                                })()}
+                              </button>
+                            </div>
                           )}
 
                           {/* Actions */}
@@ -1134,42 +1258,132 @@ export default function Chat() {
                 </div>
               )}
 
-              {/* History - grouped by time (exclude sessions already in current sessions, unless searching) */}
-              {conversations.length > 0 && (
-                <div className="space-y-4">
-                  {(() => {
-                    // Deduplicate by session id first
-                    const seenKeys = new Set<string>()
-                    const isSearching = searchQuery.trim() !== ''
-                    const uniqueConversations = conversations.filter(conv => {
-                      if (seenKeys.has(conv.id)) return false
-                      seenKeys.add(conv.id)
-                      if (isSearching) return true
-                      return !sessions.some(s => s.key === conv.id)
+              {/* Earlier Sessions - all other sessions (not currently working) */}
+              {(() => {
+                const earlierItemsById = new Map<string, EarlierItem>()
+
+                sessions.forEach(s => {
+                  earlierItemsById.set(s.key, {
+                    id: s.key,
+                    preview: s.preview,
+                    title: s.title,
+                    updated_at: s.updated_at,
+                    isSession: true,
+                    sessionData: s,
+                  })
+                })
+
+                conversations.forEach(conv => {
+                  const existingItem = earlierItemsById.get(conv.id)
+                  if (existingItem) {
+                    earlierItemsById.set(conv.id, {
+                      ...existingItem,
+                      preview: conv.snippet || conv.preview || existingItem.preview,
+                      title: conv.title || existingItem.title,
+                      last_active: conv.last_active || existingItem.last_active,
+                      started_at: conv.started_at || existingItem.started_at,
+                      convData: conv,
                     })
-                    // Group by time
-                    const grouped: Record<string, ConversationItem[]> = {}
-                    uniqueConversations.forEach(conv => {
-                      const date = new Date(conv.last_active * 1000)
-                      const now = new Date()
-                      const isToday = date.toDateString() === now.toDateString()
-                      const yesterday = new Date(now)
-                      yesterday.setDate(yesterday.getDate() - 1)
-                      const isYesterday = date.toDateString() === yesterday.toDateString()
-                      let group = '更早'
-                      if (isToday) group = '今天'
-                      else if (isYesterday) group = '昨天'
-                      if (!grouped[group]) grouped[group] = []
-                      grouped[group].push(conv)
-                    })
-                    return Object.entries(grouped).map(([group, convs]) => (
-                    <div key={group}>
-                      <div className="flex items-center gap-2 mb-2 px-2">
-                        <Clock size={12} className="text-text-tertiary" />
-                        <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider">{group}</span>
-                      </div>
-                      <div className="space-y-1">
-                        {convs.map(conv => {
+                    return
+                  }
+                  earlierItemsById.set(conv.id, {
+                    id: conv.id,
+                    preview: conv.snippet || conv.preview,
+                    title: conv.title,
+                    updated_at: conv.last_active ? new Date(conv.last_active * 1000).toISOString() : null,
+                    last_active: conv.last_active,
+                    started_at: conv.started_at,
+                    isSession: false,
+                    convData: conv,
+                  })
+                })
+
+                const earlierItems = Array.from(earlierItemsById.values())
+                  .filter(item => !isWorkingItem(item, workingSessions))
+                  .filter(item => isItemForEmployee(item, employeeFilter))
+                  .filter(item => itemMatchesSearch(item, searchQuery))
+                  .sort(sortEarlierItems)
+
+                if (earlierItems.length === 0) return null
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2 mb-2 px-2">
+                      <Clock size={12} className="text-text-tertiary" />
+                      <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider">更早</span>
+                    </div>
+                    <div className="space-y-1">
+                      {earlierItems.map(item => {
+                        if (item.isSession && item.sessionData) {
+                          const session = item.sessionData
+                          const isActive = activeSessionKey === session.key
+                          const isRenaming = renamingSessionKey === session.key
+
+                          return (
+                            <div
+                              key={session.key}
+                              className={`group relative rounded-xl transition-all ${
+                                isActive ? 'bg-primary/10 ring-1 ring-primary/20' : 'hover:bg-bg-tertiary'
+                              }`}
+                            >
+                              {isRenaming ? (
+                                <input
+                                  type="text"
+                                  value={renameInput}
+                                  onChange={e => setRenameInput(e.target.value)}
+                                  onBlur={() => handleRenameSubmit(session.key)}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter') handleRenameSubmit(session.key)
+                                    if (e.key === 'Escape') setRenamingSessionKey(null)
+                                  }}
+                                  autoFocus
+                                  className="w-full rounded-lg bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary outline-none ring-2 ring-primary/20"
+                                />
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    loadSession(session.key)
+                                    setSearchParams({ session: session.key })
+                                  }}
+                                  className="w-full text-left p-2 pr-8"
+                                >
+                                  <div className="flex items-center gap-2 mb-1">
+                                    {(() => {
+                                      const employeeId = getAgentIdFromKey(session.key)
+                                      const emp = employeeAvatarMap[employeeId]
+                                      return emp?.avatar ? (
+                                        <img src={emp.avatar} alt={emp.name} className="h-5 w-5 rounded-full object-cover" />
+                                      ) : (
+                                        <span className="text-xs">{emp?.emoji || '🤖'}</span>
+                                      )
+                                    })()}
+                                    <span className="text-xs font-medium text-text-primary truncate">{(() => {
+                                      const employeeId = getAgentIdFromKey(session.key)
+                                      const emp = employeeAvatarMap[employeeId]
+                                      return emp?.name || employeeId
+                                    })()}</span>
+                                  </div>
+                                  <div className="text-[10px] text-text-tertiary truncate">
+                                    {session.preview || session.title || '未命名会话'}
+                                  </div>
+                                  <div className="text-[9px] text-text-tertiary mt-1">
+                                    {formatTime(session.updated_at)}
+                                  </div>
+                                </button>
+                              )}
+                              <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  onClick={e => handleDeleteSession(session.key, e)}
+                                  className="p-1 rounded hover:bg-error/10 text-text-tertiary hover:text-error"
+                                  title="删除"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        } else if (!item.isSession && item.convData) {
+                          const conv = item.convData
                           const empSource = conv.id || ''
                           const empId = empSource.startsWith('agent:') ? empSource.split(':')[1] : empSource
                           const emp = employeeAvatarMap[empId] || getEmployeeInfo(empId)
@@ -1187,11 +1401,7 @@ export default function Chat() {
                               >
                                 <div className="flex items-center gap-2 mb-1">
                                   {emp.avatar ? (
-                                    <img
-                                      src={emp.avatar}
-                                      alt={emp.name}
-                                      className="h-5 w-5 rounded-full object-cover"
-                                    />
+                                    <img src={emp.avatar} alt={emp.name} className="h-5 w-5 rounded-full object-cover" />
                                   ) : (
                                     <span className="text-xs">{emp.emoji}</span>
                                   )}
@@ -1209,7 +1419,6 @@ export default function Chat() {
                                   })()}
                                 </div>
                               </button>
-                              {/* Actions */}
                               <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <button
                                   onClick={e => handleDeleteSession(conv.id, e)}
@@ -1221,19 +1430,19 @@ export default function Chat() {
                               </div>
                             </div>
                           )
-                        })}
-                      </div>
+                        }
+                        return null
+                      })}
                     </div>
-                  ))
-                  })()}
-
-                {/* Loading more indicator */}
-                {loadingMore && (
-                  <div className="flex items-center justify-center py-4">
-                    <Loader2 size={16} className="animate-spin text-primary" />
                   </div>
-                )}
-              </div>
+                )
+              })()}
+
+              {/* Loading more indicator */}
+              {loadingMore && (
+                <div className="flex items-center justify-center py-4">
+                  <Loader2 size={16} className="animate-spin text-primary" />
+                </div>
               )}
 
               {/* Empty state */}
@@ -1352,6 +1561,11 @@ export default function Chat() {
                           <div className="text-text-primary">
                             <MarkdownContent content={displayedText} />
                             <span className="inline-block w-1.5 h-4 ml-0.5 bg-primary rounded-sm animate-pulse align-text-bottom" />
+                          </div>
+                        ) : transientToolName ? (
+                          <div className="flex items-center gap-2 text-sm text-text-tertiary">
+                            <Loader2 size={14} className="animate-spin" />
+                            正在调用 {transientToolName}...
                           </div>
                         ) : (
                           <div className="flex items-center gap-2 text-sm text-text-tertiary">

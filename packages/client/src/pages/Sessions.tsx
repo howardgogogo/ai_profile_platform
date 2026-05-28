@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { listSessions, deleteSession, getSession, listEmployees } from '../lib/api'
+import { listSessions, deleteSession, getSession, listEmployees, visibleSessionMessages } from '../lib/api'
 import type { Session, SessionDetail } from '../lib/api'
 import { Clock, Loader2, Trash2, Eye, X, RefreshCw, MessageSquare, User, Bot } from 'lucide-react'
 
@@ -51,7 +51,7 @@ export default function Sessions() {
     setDetailLoading(true)
     try {
       const d = await getSession(key)
-      setDetail(d)
+      setDetail({ ...d, messages: visibleSessionMessages(d.messages || []) })
     } catch { setDetail(null) }
     finally { setDetailLoading(false) }
   }

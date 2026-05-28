@@ -11,6 +11,10 @@ export async function initGatewayManager(): Promise<void> {
   gatewayManager = new GatewayManager(activeProfile)
 
   await gatewayManager.detectAllOnStartup()
-  await gatewayManager.startAll()
-  console.log("startall")
+  if (process.env.HERMES_GATEWAY_AUTOSTART !== '0') {
+    await gatewayManager.startAll()
+    console.log("startall")
+  } else {
+    console.log('[bootstrap] gateway autostart disabled')
+  }
 }

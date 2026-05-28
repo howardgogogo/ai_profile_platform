@@ -211,6 +211,19 @@ export async function deleteSession(id: string): Promise<boolean> {
   }
 }
 
+export async function deleteCronJob(id: string): Promise<boolean> {
+  try {
+    await execFileAsync(HERMES_BIN, ['cron', 'remove', id], {
+      timeout: 10000,
+      ...execOpts,
+    })
+    return true
+  } catch (err: any) {
+    logger.error(err, 'Hermes CLI: cron remove failed')
+    return false
+  }
+}
+
 /**
  * Rename a session title via Hermes CLI
  */

@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Plus, Trash2, Play, Pause, RefreshCw, Loader2, AlertCircle, Clock, X } from 'lucide-react'
-import type { CronJob } from '../lib/api'
-import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob } from '../lib/api'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Plus, Trash2, Play, Pause, RefreshCw, Loader2, AlertCircle, Clock, X, Search, ChevronDown } from 'lucide-react'
+import type { CronJob, AIEmployee } from '../lib/api'
+import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob, listEmployees, listGateways } from '../lib/api'
 
 export default function CronJobs() {
   const [jobs, setJobs] = useState<CronJob[]>([])
@@ -18,8 +18,25 @@ export default function CronJobs() {
     if (showLoader) setLoading(true)
     setError('')
     try {
-      const result = await listCronJobs(true)
-      setJobs(result)
+      const { gateways } = await listGateways()
+      const runningGateways = gateways.filter((g: any) => g.running)
+
+      // Fetch jobs from all running gateways in parallel
+      const results = await Promise.allSettled(
+        runningGateways.map(async (gw: any) => {
+          const jobs = await listCronJobs(true, gw.profile)
+          return jobs.map((j: any) => ({ ...j, profile: gw.profile }))
+        })
+      )
+
+      // Aggregate successful results
+      const allJobs: CronJob[] = []
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          allJobs.push(...result.value)
+        }
+      }
+      setJobs(allJobs)
     } catch (err: any) {
       setError(err?.message || '获取定时任务失败')
     } finally {
@@ -278,8 +295,16 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
   const [deliver, setDeliver] = useState(false)
   const [channel, setChannel] = useState('')
   const [to, setTo] = useState('')
+  const [selectedRole, setSelectedRole] = useState('')
+  const [employees, setEmployees] = useState<AIEmployee[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    listEmployees().then(data => {
+      setEmployees(data.employees.filter(emp => emp.status === 'published'))
+    }).catch(() => {})
+  }, [])
 
   const handleSubmit = async () => {
     if (!name.trim()) { setError('请输入任务名称'); return }
@@ -307,6 +332,8 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
         if (channel.trim()) params.channel = channel.trim()
         if (to.trim()) params.to = to.trim()
       }
+
+      if (selectedRole) params.profile = selectedRole
 
       const job = await createCronJob(params)
       onCreated(job)
@@ -336,6 +363,8 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
               {error}
             </div>
           )}
+
+          <RoleSelect employees={employees} value={selectedRole} onChange={setSelectedRole} />
 
           <div>
             <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 *</label>
@@ -473,6 +502,93 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+// --- Role Select ---
+
+function RoleSelect({ employees, value, onChange }: { employees: AIEmployee[]; value: string; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  const selectedEmp = employees.find(emp => emp.id === value)
+
+  const filtered = employees.filter(emp =>
+    emp.name.toLowerCase().includes(search.toLowerCase())
+  )
+
+  useEffect(() => {
+    if (open && inputRef.current) inputRef.current.focus()
+  }, [open])
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+        setSearch('')
+      }
+    }
+    if (open) document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [open])
+
+  return (
+    <div ref={containerRef} className="relative">
+      <label className="block text-xs font-medium text-text-tertiary mb-1.5">执行角色 <span className="text-red-500">*</span></label>
+      <button
+        type="button"
+        onClick={() => { setOpen(!open); if (!open) setSearch('') }}
+        className="w-full flex items-center justify-between rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-left outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+      >
+        <span className={selectedEmp ? 'text-text-primary' : 'text-text-tertiary'}>
+          {selectedEmp ? selectedEmp.name : '选择角色'}
+        </span>
+        <ChevronDown size={16} className={`text-text-tertiary transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div className="absolute z-50 mt-1 w-full rounded-xl bg-bg-secondary border border-border-medium shadow-xl max-h-60 overflow-hidden">
+          <div className="p-2 border-b border-border-subtle">
+            <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-bg-tertiary">
+              <Search size={14} className="text-text-tertiary flex-shrink-0" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={search}
+                onChange={e => { e.stopPropagation(); setSearch(e.target.value) }}
+                placeholder="搜索角色..."
+                className="flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+            </div>
+          </div>
+
+          <div className="max-h-44 overflow-y-auto">
+            {filtered.length === 0 ? (
+              <div className="px-4 py-6 text-center text-sm text-text-tertiary">暂无可用角色</div>
+            ) : (
+              filtered.map(emp => (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => { onChange(emp.id); setOpen(false); setSearch('') }}
+                  className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left hover:bg-bg-tertiary transition-colors"
+                >
+                  <span className="text-text-primary">{emp.name}</span>
+                  {emp.id === value && (
+                    <span className="ml-auto rounded-lg bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">已选</span>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

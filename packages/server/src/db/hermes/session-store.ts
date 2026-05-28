@@ -258,14 +258,16 @@ export function searchSessions(profile: string, query: string, limit = 20): Herm
   const pattern = `%${lowered}%`
 
   // Step 1: Find matching sessions
-  const sessionRows = db.prepare(
-    `SELECT * FROM ${SESSIONS_TABLE}
-     WHERE profile = ? AND (
+  const sessionSql = `SELECT * FROM ${SESSIONS_TABLE}
+     ${profile ? 'WHERE profile = ? AND' : 'WHERE'} (
        LOWER(title) LIKE ? OR LOWER(preview) LIKE ?
        OR id IN (SELECT DISTINCT session_id FROM ${MESSAGES_TABLE} WHERE LOWER(content) LIKE ? OR LOWER(COALESCE(tool_name, '')) LIKE ?)
      )
-     ORDER BY last_active DESC LIMIT ?`,
-  ).all(profile, pattern, pattern, pattern, pattern, limit) as Record<string, unknown>[]
+     ORDER BY last_active DESC LIMIT ?`
+  const sessionParams = profile
+    ? [profile, pattern, pattern, pattern, pattern, limit]
+    : [pattern, pattern, pattern, pattern, limit]
+  const sessionRows = db.prepare(sessionSql).all(...sessionParams) as Record<string, unknown>[]
 
   if (sessionRows.length === 0) return []
 

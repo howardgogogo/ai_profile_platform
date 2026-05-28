@@ -141,6 +141,7 @@ export async function getConversationMessages(ctx: any) {
 }
 
 export async function list(ctx: any) {
+  console.log('[DEBUG list] config.sessionStore:', require('../../config').sessionStore)
   console.log('[DEBUG list] useLocalSessionStore():', useLocalSessionStore())
   if (useLocalSessionStore()) {
     const source = (ctx.query.source as string) || undefined

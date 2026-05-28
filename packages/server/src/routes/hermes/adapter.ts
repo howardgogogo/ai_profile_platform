@@ -12,6 +12,41 @@ import { logger } from '../../services/logger'
 import { randomBytes } from 'crypto'
 import { listSessions as localListSessions } from '../../db/hermes/session-store'
 
+const GATEWAY_HEALTH_TIMEOUT_MS = 60_000
+const GATEWAY_HEALTH_POLL_MS = 2000
+
+/** Poll gateway /health until it returns 200, or timeout */
+async function waitForGatewayHealthy(profile?: string): Promise<boolean> {
+  const mgr = getGatewayManagerInstance()
+  const upstream = mgr ? mgr.getUpstream(profile) : 'http://127.0.0.1:8653'
+  const healthUrl = `${upstream.replace(/\/$/, '')}/health`
+  const deadline = Date.now() + GATEWAY_HEALTH_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(healthUrl, { signal: AbortSignal.timeout(5000) })
+      if (res.ok) return true
+    } catch { /* ignore, keep polling */ }
+    await new Promise(r => setTimeout(r, GATEWAY_HEALTH_POLL_MS))
+  }
+  return false
+}
+
+/** Restart gateway and wait for it to be healthy */
+async function safeRestartGateway(profile?: string): Promise<{ ok: boolean; message: string }> {
+  try {
+    const result = await restartGateway()
+    const healthy = await waitForGatewayHealthy(profile)
+    if (!healthy) {
+      logger.warn('Gateway restarted but health check did not recover in time')
+      return { ok: false, message: '网关重启成功但健康检查未恢复' }
+    }
+    return { ok: true, message: result }
+  } catch (err: any) {
+    logger.error(err, 'Gateway restart failed')
+    return { ok: false, message: err.message }
+  }
+}
+
 export const mcpRoutes = new Router()
 
 // Global MCP servers storage
@@ -72,18 +107,43 @@ function addMcpToProfileConfig(profileName: string, server: GlobalMCPServer): vo
     serverConfig.command = server.endpoint || ''
     serverConfig.args = []
     if (server.auth_token) {
-      serverConfig.env = { AUTH_TOKEN: server.auth_token }
+      // stdio: write token to .env, reference with ${} in config
+      const envKey = `${toSnakeCase(server.name).toUpperCase()}_AUTH_TOKEN`
+      serverConfig.env = { [envKey]: `\${${envKey}}` }
+      writeEnvValue(profileName, envKey, server.auth_token)
     }
   } else {
+    // HTTP: write token to .env, reference with ${VAR_NAME} in URL query param
     serverConfig.url = server.endpoint || ''
     if (server.auth_token) {
-      serverConfig.headers = { Authorization: `Bearer ${server.auth_token}` }
+      const envKey = `${toSnakeCase(server.name).toUpperCase()}_API_KEY`
+      const separator = serverConfig.url.includes('?') ? '&' : '?'
+      serverConfig.url = `${serverConfig.url}${separator}key=\${${envKey}}`
+      writeEnvValue(profileName, envKey, server.auth_token)
     }
   }
   serverConfig.enabled = server.enabled !== false
 
   config.mcp_servers[server.name] = serverConfig
   writeProfileConfig(profileName, config)
+}
+
+/** Synchronously write a key=value line to profile's .env file (append or update) */
+function writeEnvValue(profileName: string, key: string, value: string): void {
+  const envPath = getProfileEnvPath(profileName)
+  let raw = ''
+  try {
+    raw = readFileSync(envPath, 'utf-8')
+  } catch { /* file doesn't exist yet */ }
+
+  const lines = raw.split('\n')
+  const filtered = lines.filter(line => {
+    const trimmed = line.trim()
+    const eqIdx = trimmed.indexOf('=')
+    return eqIdx === -1 || trimmed.slice(0, eqIdx).trim() !== key
+  })
+  filtered.push(`${key}=${value}`)
+  writeFileSync(envPath, filtered.join('\n'), 'utf-8')
 }
 
 // Remove MCP server from profile's config.yaml
@@ -200,7 +260,7 @@ mcpRoutes.get('/api/mcp/employees/:employeeId/bindings', ctx => {
 })
 
 // Bind an employee to an MCP server (add to employee.yaml mcp_services)
-mcpRoutes.post('/api/mcp/employees/:employeeId/bindings', ctx => {
+mcpRoutes.post('/api/mcp/employees/:employeeId/bindings', async ctx => {
   const { employeeId } = ctx.params
   // Normalize to lowercase since profile directory names are lowercase
   const normalizedEmployeeId = employeeId.toLowerCase()
@@ -244,14 +304,19 @@ mcpRoutes.post('/api/mcp/employees/:employeeId/bindings', ctx => {
   // Also add to profile's config.yaml so Hermes Agent can use it
   addMcpToProfileConfig(normalizedEmployeeId, globalServer)
 
-  // Restart gateway to apply MCP changes
-  restartGateway().catch(err => logger.error(err, 'Failed to restart gateway after MCP bind'))
+  // Restart gateway and wait for it to be healthy
+  const restart = await safeRestartGateway(normalizedEmployeeId)
+  if (!restart.ok) {
+    ctx.status = 500
+    ctx.body = { error: restart.message }
+    return
+  }
 
-  ctx.body = { id: globalServer.name, message: 'MCP server bound successfully' }
+  ctx.body = { id: globalServer.name, message: 'MCP server bound and gateway restarted' }
 })
 
 // Unbind an employee from an MCP server (remove from employee.yaml mcp_services)
-mcpRoutes.delete('/api/mcp/employees/:employeeId/bindings/:bindingId', ctx => {
+mcpRoutes.delete('/api/mcp/employees/:employeeId/bindings/:bindingId', async ctx => {
   const { employeeId, bindingId } = ctx.params
   // Normalize to lowercase since profile directory names are lowercase
   const normalizedEmployeeId = employeeId.toLowerCase()
@@ -268,8 +333,13 @@ mcpRoutes.delete('/api/mcp/employees/:employeeId/bindings/:bindingId', ctx => {
   // Also remove from profile's config.yaml
   removeMcpFromProfileConfig(normalizedEmployeeId, bindingId)
 
-  // Restart gateway to apply MCP changes
-  restartGateway().catch(err => logger.error(err, 'Failed to restart gateway after MCP unbind'))
+  // Restart gateway and wait for it to be healthy
+  const restart = await safeRestartGateway(normalizedEmployeeId)
+  if (!restart.ok) {
+    ctx.status = 500
+    ctx.body = { error: restart.message }
+    return
+  }
 
   ctx.body = { success: true }
 })

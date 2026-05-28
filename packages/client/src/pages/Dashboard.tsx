@@ -60,7 +60,7 @@ export default function Dashboard() {
   const handleQuickChat = async (employee: AIAutoEmployee, message: string) => {
     const sessionKey = `agent:${employee.id}:session-${Date.now()}`
     try {
-      await sendChatMessage(sessionKey, message, employee.id, { waitForCompletion: true })
+      await sendChatMessage(sessionKey, message, employee.id)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error('Chat failed:', msg)

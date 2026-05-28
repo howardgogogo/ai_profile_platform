@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import Login from './pages/Login'
+import Login1 from './pages/Login1'
 import Dashboard from './pages/Dashboard'
 import Agents from './pages/Agents'
 import AgentDetail from './pages/AgentDetail'
@@ -51,6 +52,7 @@ export default function App() {
     <ToastProvider>
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/login1" element={<Login1 />} />
       <Route path="/" element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<Dashboard />} />
         <Route path="history" element={<UserHistory />} />

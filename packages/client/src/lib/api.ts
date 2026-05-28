@@ -68,13 +68,25 @@ export interface Session {
   preview?: string
 }
 
+export interface ChatHistoryMessage {
+  id?: string | number
+  session_id?: string
+  role: string
+  content: string
+  timestamp: string | number | null
+  tool_call_id?: string | null
+  tool_calls?: unknown
+  tool_name?: string | null
+  finish_reason?: string | null
+  reasoning?: string | null
+  reasoning_details?: string | null
+  reasoning_content?: string | null
+  codex_reasoning_items?: string | null
+}
+
 export interface SessionDetail {
   id: string
-  messages: Array<{
-    role: string
-    content: string
-    timestamp: string | null
-  }>
+  messages: ChatHistoryMessage[]
   created_at: string | null
   updated_at: string | null
 }
@@ -156,7 +168,7 @@ export function getCurrentSocketProfile(): string | null {
   return currentSocketProfile
 }
 
-export function connectChatSocket(profile?: string): Socket | null {
+export function connectChatSocket(profile?: string, sessionId?: string): Socket | null {
   const token = getAccessToken()
   if (!token) return null
 
@@ -177,6 +189,11 @@ export function connectChatSocket(profile?: string): Socket | null {
         ...(profile ? { profile } : {}),
         token,
       },
+    })
+    chatSocket.on('connect', () => {
+      if (sessionId) {
+        chatSocket?.emit('resume', { session_id: sessionId })
+      }
     })
   }
   return chatSocket
@@ -423,6 +440,142 @@ export async function listRecentSessions(limit = 5): Promise<Session[]> {
     created_at: s.started_at ? new Date(s.started_at * 1000).toISOString() : null,
     updated_at: s.last_active ? new Date(s.last_active * 1000).toISOString() : null,
   }))
+}
+
+function parseContentBlocks(content: string): unknown[] | null {
+  const trimmed = content.trim()
+  const looksLikeBlocks = (value: string) => value.startsWith('[') && value.endsWith(']')
+  if (!looksLikeBlocks(trimmed) && !(trimmed.startsWith('"') && trimmed.endsWith('"'))) return null
+
+  const candidates = [trimmed]
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    candidates.push(trimmed.slice(1, -1))
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (Array.isArray(parsed)) return parsed
+      if (typeof parsed === 'string' && looksLikeBlocks(parsed.trim())) candidates.push(parsed.trim())
+    } catch {
+      try {
+        const normalized = candidate
+          .replace(/'/g, '"')
+          .replace(/\bTrue\b/g, 'true')
+          .replace(/\bFalse\b/g, 'false')
+          .replace(/\bNone\b/g, 'null')
+        const parsed = JSON.parse(normalized)
+        if (Array.isArray(parsed)) return parsed
+        if (typeof parsed === 'string' && looksLikeBlocks(parsed.trim())) candidates.push(parsed.trim())
+      } catch {
+      }
+    }
+  }
+
+  return null
+}
+
+function normalizeMessageContent(content: unknown): string {
+  if (typeof content === 'string') {
+    const parsedBlocks = parseContentBlocks(content)
+    if (parsedBlocks) return normalizeMessageContent(parsedBlocks)
+    return content
+  }
+  if (typeof content === 'number' || typeof content === 'boolean') return String(content)
+  if (Array.isArray(content)) {
+    return content
+      .map(item => {
+        if (item && typeof item === 'object') {
+          const record = item as Record<string, unknown>
+          if (record.type === 'thinking' || record.type === 'tool_use') return ''
+          if (record.type === 'text') return normalizeMessageContent(record.text)
+        }
+        return normalizeMessageContent(item)
+      })
+      .map(text => text.trim())
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (!content || typeof content !== 'object') return ''
+
+  const record = content as Record<string, unknown>
+  const direct = record.text ?? record.content ?? record.value
+  if (direct !== undefined) return normalizeMessageContent(direct)
+  return ''
+}
+
+function stripThinkingBlocks(content: string, streaming = false): string {
+  let result = ''
+  let index = 0
+  const tagPattern = /<\/?(?:think|thinking|reasoning)\b[^>]*>/gi
+  let openTag: RegExpExecArray | null
+
+  while ((openTag = tagPattern.exec(content)) !== null) {
+    if (openTag[0].startsWith('</')) continue
+    const before = content.slice(index, openTag.index)
+    const name = openTag[0].match(/^<\s*(think|thinking|reasoning)\b/i)?.[1]
+    if (!name) continue
+    const closePattern = new RegExp(`<\\/\\s*${name}\\s*>`, 'i')
+    closePattern.lastIndex = 0
+    const afterOpen = content.slice(tagPattern.lastIndex)
+    const closeMatch = closePattern.exec(afterOpen)
+    result += before
+    if (!closeMatch) {
+      if (streaming) {
+        index = content.length
+        break
+      }
+      continue
+    }
+    index = tagPattern.lastIndex + closeMatch.index + closeMatch[0].length
+    tagPattern.lastIndex = index
+  }
+
+  return (result + content.slice(index)).trim()
+}
+
+function hasToolCalls(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'null' || trimmed === '[]') return false
+  try {
+    const parsed = JSON.parse(trimmed)
+    return Array.isArray(parsed) ? parsed.length > 0 : Boolean(parsed)
+  } catch {
+    return true
+  }
+}
+
+export function visibleAssistantContent(content: unknown, options: { streaming?: boolean } = {}): string {
+  return stripThinkingBlocks(normalizeMessageContent(content), options.streaming === true)
+}
+
+function visibleMessageContent(msg: ChatHistoryMessage): string {
+  return msg.role === 'assistant' ? visibleAssistantContent(msg.content) : normalizeMessageContent(msg.content)
+}
+
+function isVisibleSessionMessage(msg: ChatHistoryMessage): boolean {
+  if (msg.role !== 'user' && msg.role !== 'assistant') return false
+  if (
+    msg.role === 'assistant' &&
+    (msg.finish_reason === 'tool_calls' ||
+      msg.tool_call_id ||
+      msg.tool_name ||
+      hasToolCalls(msg.tool_calls))
+  ) {
+    return false
+  }
+  return visibleMessageContent(msg).length > 0
+}
+
+export function visibleSessionMessages(messages: ChatHistoryMessage[] = []): ChatHistoryMessage[] {
+  return messages
+    .filter(isVisibleSessionMessage)
+    .map(msg => ({
+      ...msg,
+      content: visibleMessageContent(msg),
+    }))
 }
 
 export async function getSession(key: string): Promise<SessionDetail> {
@@ -690,6 +843,7 @@ export interface CronJob {
   last_status: string | null
   last_error: string | null
   created_at_ms: number
+  profile?: string
 }
 
 function normalizeCronJob(j: any): CronJob {
@@ -713,9 +867,11 @@ function normalizeCronJob(j: any): CronJob {
   }
 }
 
-export async function listCronJobs(includeDisabled = true): Promise<CronJob[]> {
-  const params = includeDisabled ? '?include_disabled=true' : ''
-  const data = await fetchJSON<any>(`/api/hermes/cron/jobs${params}`)
+export async function listCronJobs(includeDisabled = true, profile?: string): Promise<CronJob[]> {
+  let params = ''
+  if (profile) params += `profile=${encodeURIComponent(profile)}&`
+  if (includeDisabled) params += 'include_disabled=true'
+  const data = await fetchJSON<any>(`/api/hermes/cron/jobs${params ? '?' + params : ''}`)
   const jobs: any[] = Array.isArray(data) ? data : (data.jobs || [])
   return jobs.map(normalizeCronJob)
 }
@@ -729,19 +885,31 @@ export async function createCronJob(params: {
   deliver?: boolean
   channel?: string
   to?: string
+  profile?: string
 }): Promise<CronJob> {
+  const { profile, ...body } = params
+  const headers: Record<string, string> = {}
+  if (profile) headers['x-hermes-profile'] = profile
   const data = await fetchJSON<any>('/api/hermes/cron/jobs', {
     method: 'POST',
-    body: JSON.stringify(params),
+    headers,
+    body: JSON.stringify(body),
   })
   const job = data.job || data
   return normalizeCronJob(job)
 }
 
 export async function deleteCronJob(jobId: string): Promise<void> {
-  await fetchJSON<unknown>(`/api/hermes/cron/jobs/${encodeURIComponent(jobId)}`, {
+  const token = getAccessToken()
+  const headers: Record<string, string> = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  const res = await fetch(`${API_URL}/api/hermes/cron/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',
+    headers,
   })
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`Delete failed: ${res.status}`)
+  }
 }
 
 export async function toggleCronJob(jobId: string, enabled: boolean): Promise<CronJob> {
@@ -998,6 +1166,19 @@ export async function stopGateway(name: string): Promise<void> {
   await fetchJSON(`/api/hermes/gateways/${encodeURIComponent(name)}/stop`, { method: 'POST' })
 }
 
+export interface GatewayStatus {
+  profile: string
+  port: number
+  host: string
+  url: string
+  running: boolean
+  pid?: number
+}
+
+export async function listGateways(): Promise<{ gateways: GatewayStatus[] }> {
+  return fetchJSON<{ gateways: GatewayStatus[] }>('/api/hermes/gateways')
+}
+
 // ---------------------------------------------------------------------------
 // Plugins / Extensions
 // ---------------------------------------------------------------------------
@@ -1120,7 +1301,10 @@ function profileToEmployee(p: HermesProfile): AIEmployee {
     },
     status: p.status || 'draft',
     is_core: false,
-    skills: p.skills_preferences?.enabled.map(name => ({ name, enabled: true })) || [],
+    skills: [
+      ...(p.skills_preferences?.enabled.map(name => ({ name, enabled: true })) || []),
+      ...(p.skills_preferences?.disabled.map(name => ({ name, enabled: false })) || []),
+    ],
   }
 }
 

@@ -62,9 +62,12 @@ export default function AIStaffCarousel({
   const handleSend = async () => {
     if (!message.trim() || sending || !onQuickChat) return
     setSending(true)
-    await onQuickChat(currentEmployee, message.trim())
-    setMessage('')
-    setSending(false)
+    try {
+      await onQuickChat(currentEmployee, message.trim())
+      setMessage('')
+    } finally {
+      setSending(false)
+    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

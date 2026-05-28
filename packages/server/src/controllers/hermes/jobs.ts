@@ -25,7 +25,7 @@ function resolveProfile(ctx: Context): string {
     const { getActiveProfileName } = require('../../services/hermes/hermes-profile')
     return getActiveProfileName()
   } catch {
-    return 'default'
+    return 'xiaoya'
   }
 }
 
@@ -131,7 +131,15 @@ export async function update(ctx: Context) {
 }
 
 export async function remove(ctx: Context) {
-  await proxyRequest(ctx, `/api/jobs/${ctx.params.id}`)
+  const { deleteCronJob } = await import('../../services/hermes/hermes-cli')
+  const ok = await deleteCronJob(ctx.params.id)
+  if (!ok) {
+    ctx.status = 500
+    ctx.set('Content-Type', 'application/json')
+    ctx.body = { error: { message: 'Failed to delete cron job' } }
+    return
+  }
+  ctx.status = 204
 }
 
 export async function pause(ctx: Context) {
