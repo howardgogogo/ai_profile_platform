@@ -1,32 +1,18 @@
+# Hermes Web UI
+
 <p align="center">
   <strong>Hermes Web UI</strong>
   <a href="./README.md">English</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> 的全功能 Web 管理面板。<br/>
+  <a href="https://github.com/EKKOLearnAI/hermes-agent">Hermes Agent</a> 的 Web 管理面板。<br/>
   管理 AI 聊天会话、监控用量与成本、配置平台渠道、<br/>
   管理定时任务、浏览技能 —— 全部在一个简洁响应式的 Web 界面中完成。
 </p>
 
 <p align="center">
   <code>npm install -g hermes-web-ui && hermes-web-ui start</code>
-</p>
-
-<p align="center">
-  <img src="https://github.com/EKKOLearnAI/hermes-web-ui/blob/main/packages/client/src/assets/image1.png" alt="Hermes Web UI 演示" width="680"/>
-</p>
-
-<p align="center">
-  <img src="https://github.com/EKKOLearnAI/hermes-web-ui/blob/main/packages/client/src/assets/image2.png" alt="Hermes Web UI 演示" width="680"/>
-</p>
-
-<p align="center">
-  <strong>移动端</strong>
-</p>
-
-<p align="center">
-  <video src="https://github.com/EKKOLearnAI/hermes-web-ui/blob/main/packages/client/src/assets/video.mp4?raw=true" width="360" controls></video>
 </p>
 
 <p align="center">
@@ -41,19 +27,19 @@
 
 ### AI 聊天
 
-- 通过 SSE 实时流式输出，支持异步 Run
+- 通过 Socket.IO 实时流式输出，支持异步 Run
 - 多会话管理 — 创建、重命名、删除、切换会话
-- **自建会话数据库** — 本地 SQLite 存储，首次启动时自动从 Hermes state.db 同步 api_server 会话
+- **自建会话数据库** — 本地 SQLite 存储，首次启动时自动从 Hermes state.db 同步会话
 - 按来源分组会话（Telegram、Discord、Slack 等），可折叠手风琴面板
 - 活跃会话实时指示器 — 正在进行的会话置顶并显示旋转图标
 - 按最新消息时间排序会话列表
 - Markdown 渲染，支持语法高亮和代码复制
 - 工具调用详情展开（参数 / 结果）
-- 文件上传支持
-- 文件下载支持 — 支持下载用户上传的文件和 Agent 生成的文件，兼容 local、Docker、SSH、Singularity 等多种 terminal backend
-- 会话搜索 — Ctrl+K 全局搜索所有对话
-- 全局模型选择器 — 自动从 `~/.hermes/auth.json` 凭证池发现可用模型
+- 文件上传和下载支持，兼容 local、Docker、SSH、Singularity 等多种后端
+- 会话搜索功能
+- 全局模型选择器 — 自动从凭证池发现可用模型
 - 每个会话显示模型标签和上下文 Token 用量
+- 推理内容展示与详情展开
 
 ### 平台渠道
 
@@ -75,27 +61,26 @@
 - 配置变更后自动重启网关
 - 每个平台已配置/未配置状态检测
 
-### 用量分析
+### AI 员工管理
 
-- Token 总用量明细（输入 / 输出）
-- 会话数及日均统计
-- 预估费用追踪及缓存命中率
-- 模型使用分布图
-- 30 天每日趋势（柱状图 + 数据表格）
+- 创建、编辑、删除 AI 员工档案
+- 为每位员工分配技能、知识库和渠道配置
+- 支持默认头像或上传自定义头像
+- 员工技能管理
 
 ### 定时任务
 
 - 创建、编辑、暂停、恢复、删除 Cron 任务
 - 立即触发执行
 - Cron 表达式快捷预设
+- 任务历史记录与执行状态
 
 ### 模型管理
 
-- 从凭证池自动发现模型（`~/.hermes/auth.json`）
-- 从每个 Provider 端点获取可用模型（`/v1/models`）
+- 从凭证池自动发现模型
+- 从每个 Provider 端点获取可用模型
 - 添加、更新、删除 Provider（预设 & 自定义 OpenAI 兼容）
 - OpenAI Codex 和 Nous Portal OAuth 登录
-- Provider URL 自动检测，支持非 v1 API 版本（如 `/v4`）
 - Provider 级别模型分组，支持切换默认模型
 
 ### 多配置文件与网关
@@ -107,29 +92,25 @@
 - 自动端口冲突解决
 - 配置文件级别的配置和缓存隔离
 
-### 文件浏览器
+### 用量分析
 
-- 浏览远程后端文件（local、Docker、SSH、Singularity）
-- 上传、下载、重命名、复制、移动和删除文件
-- 创建目录
-- 查看文件内容，支持语法高亮
-
-### 群聊
-
-- 多 Agent 聊天房间，通过 Socket.IO 实时通信
-- @提及路由 — 提及 Agent 触发上下文回复
-- 上下文压缩 — 历史消息超过 Token 阈值时自动摘要压缩
-- 输入状态和回复进度指示器
-- 房间创建、删除和邀请码管理
-- Agent 管理 — 添加/移除房间中的 Agent，支持独立 Profile
-- SQLite 消息持久化
-- 移动端响应式布局，可折叠侧边栏
+- Token 总用量明细（输入 / 输出）
+- 会话数及日均统计
+- 预估费用追踪及缓存命中率
+- 模型使用分布图
+- 30 天每日趋势
 
 ### 技能与记忆
 
 - 浏览和搜索已安装的技能
 - 查看技能详情和附件
 - 用户笔记和档案管理
+- 知识库管理
+
+### MCP（Model Context Protocol）
+
+- 配置和管理 MCP 服务器
+- 服务端 MCP 工具集成
 
 ### 日志
 
@@ -178,13 +159,13 @@ hermes-web-ui start
 自动安装 Node.js（如未安装）和 hermes-web-ui，支持 Debian/Ubuntu/macOS：
 
 ```bash
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/EKKOLearnAI/hermes-web-ui@main/scripts/setup.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/EKKOLearnAI/hermes-web-ui/main/scripts/setup.sh)
 ```
 
 ### WSL
 
 ```bash
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/EKKOLearnAI/hermes-web-ui@main/scripts/setup.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/EKKOLearnAI/hermes-web-ui/main/scripts/setup.sh)
 hermes-web-ui start
 ```
 
@@ -247,8 +228,8 @@ npm install
 npm run dev
 ```
 
-- 前端：http://localhost:5173
-- BFF 服务器：http://localhost:8648（代理到 Hermes 网关 8642）
+- 前端 dev server：http://localhost:5173
+- BFF 服务器：http://localhost:9000（代理到 Hermes 网关 8642）
 
 ```bash
 npm run build   # 构建输出到 dist/
@@ -257,7 +238,7 @@ npm run build   # 构建输出到 dist/
 ## 架构
 
 ```
-浏览器 → BFF (Koa, :8648) → Hermes 网关 (:8642)
+浏览器 → BFF (Koa, :9000) → Hermes 网关 (:8642)
                 ↓
            Hermes CLI (会话、日志、版本)
                 ↓
@@ -266,27 +247,25 @@ npm run build   # 构建输出到 dist/
            腾讯 iLink API         (微信扫码登录)
 ```
 
-前端采用 **多 Agent 可扩展架构** — 所有 Hermes 相关代码都按命名空间组织在 `hermes/` 目录下（API、组件、视图、Store），可以方便地并行接入新的 Agent。
+前端是 **React 单页应用**，采用多 Agent 可扩展架构 — 所有 Hermes 相关代码都按命名空间组织在 `hermes/` 目录下（API、组件、视图），可以方便地并行接入新的 Agent。
 
-BFF 层负责：API 代理（含路径重写）、SSE 流式推送、文件上传与下载（多 Backend 支持：local/Docker/SSH/Singularity）、通过 CLI 管理会话 CRUD、配置/凭证管理、微信扫码登录、模型发现、技能/记忆管理、日志读取和静态文件服务。
+BFF 层负责：API 代理（含路径重写）、Socket.IO 流式推送、文件上传与下载（多后端支持：local/Docker/SSH/Singularity）、通过 CLI 管理会话 CRUD、配置/凭证管理、微信扫码登录、模型发现、技能/记忆管理、日志读取和静态文件服务。
 
 ## 技术栈
 
-**前端：** Vue 3 + TypeScript + Vite + Naive UI + Pinia + Vue Router + vue-i18n + SCSS + markdown-it + highlight.js
+**前端：** React 19 + TypeScript + Vite + Tailwind CSS + React Router v7 + Socket.IO Client
 
 **后端：** Koa 2（BFF 服务器）+ node-pty（Web 终端）
+
+**语言：** TypeScript（严格模式）
+
+---
 
 ## Star 历史
 
 [![Star 历史图表](https://api.star-history.com/svg?repos=EKKOLearnAI/hermes-web-ui&type=Date)](https://star-history.com/#EKKOLearnAI/hermes-web-ui&Date)
 
 <!-- 如上方图表未加载，可访问 https://star-history.com/#EKKOLearnAI/hermes-web-ui -->
-
-## 赞助
-
-如果你觉得这个项目对你有帮助，欢迎支持我：
-
-<a href="https://ifdian.net/a/ekko8888"><img src="https://img.shields.io/badge/Sponsor-%E7%88%B1%E5%8F%91%E7%94%B5-orange?style=flat-square" alt="Sponsor"/></a>
 
 ## 许可证
 

@@ -1,24 +1,15 @@
+# Hermes Web UI
+
 <p align="center">
-  <strong>Hermes Web UI</strong>
-  <a href="./README_zh.md">中文</a>
+  <strong>English</strong> / <a href="./README_zh.md">中文</a>
 </p>
 
 <p align="center">
-  A full-featured web dashboard for <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>.<br/>
-  Manage AI chat sessions, monitor usage & costs, configure platform channels,<br/>
-  schedule cron jobs, browse skills — all from a clean, responsive web interface.
+  Web dashboard for <a href="https://github.com/EKKOLearnAI/hermes-agent">Hermes Agent</a> — manage AI chat sessions, scheduled jobs, usage analytics, model configuration, platform channels, and more.
 </p>
 
 <p align="center">
   <code>npm install -g hermes-web-ui && hermes-web-ui start</code>
-</p>
-
-<p align="center">
-  <img src="https://github.com/EKKOLearnAI/hermes-web-ui/blob/main/packages/client/src/assets/image1.png" alt="Hermes Web UI Demo" width="680"/>
-</p>
-
-<p align="center">
-  <img src="https://github.com/EKKOLearnAI/hermes-web-ui/blob/main/packages/client/src/assets/image2.png" alt="Hermes Web UI Demo" width="680"/>
 </p>
 
 <p align="center">
@@ -33,7 +24,7 @@
 
 ### AI Chat
 
-- Real-time streaming via SSE with async run support
+- Real-time streaming via Socket.IO with async run support
 - Multi-session management — create, rename, delete, switch between sessions
 - **Self-built session database** — local SQLite storage with automatic sync from Hermes state.db on first startup
 - Session grouping by source (Telegram, Discord, Slack, etc.) with collapsible accordion
@@ -41,53 +32,52 @@
 - Sessions sorted by latest message time
 - Markdown rendering with syntax highlighting and code copy
 - Tool call detail expansion (arguments / result)
-- File upload support
-- File download support — download user-uploaded files and agent-generated files across local, Docker, SSH, and Singularity backends
-- Session search — Ctrl+K global search across all conversations
-- Global model selector — discovers models from `~/.hermes/auth.json` credential pool
+- File upload and download support across local, Docker, SSH, and Singularity backends
+- Session search across all conversations
+- Global model selector — discovers models from credential pool
 - Per-session model display badge and context token usage
+- Reasoning content display with expandable detail
 
 ### Platform Channels
 
 Unified configuration for **8 platforms** in one page:
 
-| Platform      | Features                                                               |
-| ------------- | ---------------------------------------------------------------------- |
-| Telegram      | Bot token, mention control, reactions, free-response chats             |
-| Discord       | Bot token, mention, auto-thread, reactions, channel allow/ignore lists |
-| Slack         | Bot token, mention control, bot message handling                       |
-| WhatsApp      | Enable/disable, mention control, mention patterns                      |
-| Matrix        | Access token, homeserver, auto-thread, DM mention threads              |
-| Feishu (Lark) | App ID / Secret, mention control                                       |
-| WeChat        | QR code login (scan in browser, auto-save credentials)                 |
-| WeCom         | Bot ID / Secret                                                        |
+| Platform       | Features                                                               |
+| -------------- | ---------------------------------------------------------------------- |
+| Telegram       | Bot token, mention control, reactions, free-response chats             |
+| Discord        | Bot token, mention, auto-thread, reactions, channel allow/ignore lists |
+| Slack          | Bot token, mention control, bot message handling                       |
+| WhatsApp       | Enable/disable, mention control, mention patterns                      |
+| Matrix         | Access token, homeserver, auto-thread, DM mention threads             |
+| Feishu (Lark)  | App ID / Secret, mention control                                       |
+| WeChat         | QR code login (scan in browser, auto-save credentials)                 |
+| WeCom          | Bot ID / Secret                                                        |
 
 - Credential management writes to `~/.hermes/.env`
 - Channel behavior settings write to `~/.hermes/config.yaml`
 - Auto gateway restart on config change
 - Per-platform configured/unconfigured status detection
 
-### Usage Analytics
+### AI Staff (Employee) Management
 
-- Total token usage breakdown (input / output)
-- Session count with daily average
-- Estimated cost tracking & cache hit rate
-- Model usage distribution chart
-- 30-day daily trend (bar chart + data table)
+- Create, edit, and delete AI employee profiles
+- Assign skills, knowledge bases, and channel configurations per employee
+- Set default avatar or upload custom avatars
+- Skill management per employee
 
 ### Scheduled Jobs
 
 - Create, edit, pause, resume, delete cron jobs
 - Trigger immediate execution
 - Cron expression quick presets
+- Cron job history with execution status
 
 ### Model Management
 
-- Auto-discover models from credential pool (`~/.hermes/auth.json`)
-- Fetch available models from each provider endpoint (`/v1/models`)
+- Auto-discover models from credential pool
+- Fetch available models from each provider endpoint
 - Add, update, and delete providers (preset & custom OpenAI-compatible)
 - OpenAI Codex & Nous Portal OAuth login
-- Provider URL auto-detection for non-v1 API versions (e.g. `/v4`)
 - Provider-level model grouping with default model switching
 
 ### Multi-Profile & Gateway
@@ -99,29 +89,25 @@ Unified configuration for **8 platforms** in one page:
 - Auto port conflict resolution
 - Profile-scoped configuration and cache isolation
 
-### File Browser
+### Usage Analytics
 
-- Browse files on remote backends (local, Docker, SSH, Singularity)
-- Upload, download, rename, copy, move, and delete files
-- Create directories
-- View file content with syntax highlighting
-
-### Group Chat
-
-- Multi-agent chat rooms with real-time messaging via Socket.IO
-- @mention routing — mention an agent to trigger a contextual reply
-- Context compression — automatic conversation summarization when history exceeds token threshold
-- Typing status and reply progress indicators
-- Room creation, deletion, and invite code management
-- Agent management — add/remove agents from rooms with per-agent profiles
-- SQLite message persistence
-- Mobile responsive with collapsible sidebar
+- Total token usage breakdown (input / output)
+- Session count with daily average
+- Estimated cost tracking & cache hit rate
+- Model usage distribution chart
+- 30-day daily trend
 
 ### Skills & Memory
 
 - Browse and search installed skills
 - View skill details and attached files
 - User notes and profile management
+- Knowledge base management
+
+### MCP (Model Context Protocol)
+
+- Configure and manage MCP servers
+- Server-side stubs for MCP tool integrations
 
 ### Logs
 
@@ -132,7 +118,7 @@ Unified configuration for **8 platforms** in one page:
 ### Authentication
 
 - Token-based auth (auto-generated on first run or set via `AUTH_TOKEN` env var)
-- Optional username/password login — set via settings page after initial token auth
+- Optional username/password login after initial token auth
 - Auth can be disabled with `AUTH_DISABLED=1`
 
 ### Settings
@@ -239,8 +225,8 @@ npm install
 npm run dev
 ```
 
-- Frontend: http://localhost:5173
-- BFF Server: http://localhost:8648 (proxies to Hermes on 8642)
+- Frontend dev server: http://localhost:5173
+- BFF Server: http://localhost:9000 (proxies to Hermes on 8642)
 
 ```bash
 npm run build   # outputs to dist/
@@ -249,36 +235,34 @@ npm run build   # outputs to dist/
 ## Architecture
 
 ```
-Browser → BFF (Koa, :8648) → Hermes Gateway (:8642)
+Browser → BFF (Koa, :9000) → Hermes Gateway (:8642)
                 ↓
            Hermes CLI (sessions, logs, version)
                 ↓
            ~/.hermes/config.yaml  (channel behavior)
            ~/.hermes/auth.json    (credential pool)
-           Tencent iLink API      (WeChat QR login)
+           Tencent iLink API     (WeChat QR login)
 ```
 
-The frontend is designed with **multi-agent extensibility** — all Hermes-specific code is namespaced under `hermes/` directories (API, components, views, stores), making it straightforward to add new agent integrations alongside.
+The frontend is a **React SPA** with multi-agent extensibility — all Hermes-specific code is namespaced under `hermes/` directories (API, components, views), making it straightforward to add new agent integrations alongside.
 
-The BFF layer handles API proxy (with path rewriting), SSE streaming, file upload and download (multi-backend: local/Docker/SSH/Singularity), session CRUD via CLI, config/credential management, WeChat QR login, model discovery, skills/memory management, log reading, and static file serving.
+The BFF layer handles API proxy (with path rewriting), Socket.IO streaming, file upload and download (multi-backend: local/Docker/SSH/Singularity), session CRUD via CLI, config/credential management, WeChat QR login, model discovery, skills/memory management, log reading, and static file serving.
 
 ## Tech Stack
 
-**Frontend:** Vue 3 + TypeScript + Vite + Naive UI + Pinia + Vue Router + vue-i18n + SCSS + markdown-it + highlight.js
+**Frontend:** React 19 + TypeScript + Vite + Tailwind CSS + React Router v7 + Socket.IO Client
 
 **Backend:** Koa 2 (BFF server) + node-pty (web terminal)
+
+**Language:** TypeScript (strict mode)
+
+---
 
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=EKKOLearnAI/hermes-web-ui&type=Date)](https://star-history.com/#EKKOLearnAI/hermes-web-ui&Date)
 
 <!-- If the chart above doesn't load, visit https://star-history.com/#EKKOLearnAI/hermes-web-ui -->
-
-## Sponsor
-
-如果你觉得这个项目对你有帮助，欢迎支持我：
-
-<a href="https://ifdian.net/a/ekko8888"><img src="https://img.shields.io/badge/Sponsor-%E7%88%B1%E5%8F%91%E7%94%B5-orange?style=flat-square" alt="Sponsor"/></a>
 
 ## License
 
