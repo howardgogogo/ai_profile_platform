@@ -17,7 +17,9 @@ function createProxyConfig(): ProxyOptions {
         proxyReq.removeHeader('referer')
       })
       proxy.on('proxyRes', (proxyRes) => {
-        proxyRes.headers['cache-control'] = 'no-cache'
+        proxyRes.headers['cache-control'] = 'no-cache, no-store, must-revalidate'
+        proxyRes.headers['pragma'] = 'no-cache'
+        proxyRes.headers['expires'] = '0'
         proxyRes.headers['x-accel-buffering'] = 'no'
       })
     },
