@@ -62,7 +62,7 @@ function getMimeType(fileName: string): string {
   return MIME_MAP[ext] || 'application/octet-stream'
 }
 
-downloadRoutes.get('/api/hermes/download', async (ctx) => {
+downloadRoutes.get('/api/employee/download', async (ctx) => {
   const filePath = ctx.query.path as string | undefined
   const fileName = ctx.query.name as string | undefined
 

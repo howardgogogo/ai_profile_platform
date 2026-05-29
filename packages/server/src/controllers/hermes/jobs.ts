@@ -111,6 +111,12 @@ export async function create(ctx: Context) {
   const body = ctx.request.body as Record<string, any>
   const transformed: Record<string, any> = { ...body }
 
+  // 将 message 转换为 prompt (Hermes API 字段名)
+  if (body.message && !body.prompt) {
+    transformed.prompt = body.message
+    delete transformed.message
+  }
+
   if (body.every_seconds && !body.schedule) {
     transformed.schedule = `every ${formatDuration(Number(body.every_seconds))}`
     delete transformed.every_seconds
@@ -127,6 +133,28 @@ export async function create(ctx: Context) {
 }
 
 export async function update(ctx: Context) {
+  const body = ctx.request.body as Record<string, any>
+  const transformed: Record<string, any> = { ...body }
+
+  // 将 message 转换为 prompt (Hermes API 字段名)
+  if (body.message && !body.prompt) {
+    transformed.prompt = body.message
+    delete transformed.message
+  }
+
+  if (body.every_seconds && !body.schedule) {
+    transformed.schedule = `every ${formatDuration(Number(body.every_seconds))}`
+    delete transformed.every_seconds
+  } else if (body.cron_expr && !body.schedule) {
+    transformed.schedule = body.cron_expr
+    delete transformed.cron_expr
+  } else if (body.at_iso && !body.schedule) {
+    // Hermes expects just the ISO timestamp directly for once-schedule
+    transformed.schedule = body.at_iso
+    delete transformed.at_iso
+  }
+
+  ctx.request.body = transformed
   await proxyRequest(ctx, `/api/jobs/${ctx.params.id}`)
 }
 

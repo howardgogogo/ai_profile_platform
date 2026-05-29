@@ -28,8 +28,8 @@ function handleError(ctx: any, err: any) {
   ctx.body = { error: err.message, code }
 }
 
-// GET /api/hermes/files/list?path=
-fileRoutes.get('/api/hermes/files/list', async (ctx) => {
+// GET /api/employee/files/list?path=
+fileRoutes.get('/api/employee/files/list', async (ctx) => {
   const relativePath = (ctx.query.path as string) || ''
   try {
     const absPath = resolveHermesPath(relativePath)
@@ -45,8 +45,8 @@ fileRoutes.get('/api/hermes/files/list', async (ctx) => {
   }
 })
 
-// GET /api/hermes/files/stat?path=
-fileRoutes.get('/api/hermes/files/stat', async (ctx) => {
+// GET /api/employee/files/stat?path=
+fileRoutes.get('/api/employee/files/stat', async (ctx) => {
   const relativePath = ctx.query.path as string
   if (!relativePath) {
     ctx.status = 400
@@ -63,8 +63,8 @@ fileRoutes.get('/api/hermes/files/stat', async (ctx) => {
   }
 })
 
-// GET /api/hermes/files/read?path=
-fileRoutes.get('/api/hermes/files/read', async (ctx) => {
+// GET /api/employee/files/read?path=
+fileRoutes.get('/api/employee/files/read', async (ctx) => {
   const relativePath = ctx.query.path as string
   if (!relativePath) {
     ctx.status = 400
@@ -86,8 +86,8 @@ fileRoutes.get('/api/hermes/files/read', async (ctx) => {
   }
 })
 
-// PUT /api/hermes/files/write  body: { path, content }
-fileRoutes.put('/api/hermes/files/write', async (ctx) => {
+// PUT /api/employee/files/write  body: { path, content }
+fileRoutes.put('/api/employee/files/write', async (ctx) => {
   const { path: relativePath, content } = ctx.request.body as { path?: string; content?: string }
   if (!relativePath) {
     ctx.status = 400
@@ -115,8 +115,8 @@ fileRoutes.put('/api/hermes/files/write', async (ctx) => {
   }
 })
 
-// DELETE /api/hermes/files/delete  body: { path, recursive? }
-fileRoutes.delete('/api/hermes/files/delete', async (ctx) => {
+// DELETE /api/employee/files/delete  body: { path, recursive? }
+fileRoutes.delete('/api/employee/files/delete', async (ctx) => {
   const { path: relativePath, recursive } = ctx.request.body as { path?: string; recursive?: boolean }
   if (!relativePath) {
     ctx.status = 400
@@ -142,8 +142,8 @@ fileRoutes.delete('/api/hermes/files/delete', async (ctx) => {
   }
 })
 
-// POST /api/hermes/files/rename  body: { oldPath, newPath }
-fileRoutes.post('/api/hermes/files/rename', async (ctx) => {
+// POST /api/employee/files/rename  body: { oldPath, newPath }
+fileRoutes.post('/api/employee/files/rename', async (ctx) => {
   const { oldPath, newPath } = ctx.request.body as { oldPath?: string; newPath?: string }
   if (!oldPath || !newPath) {
     ctx.status = 400
@@ -166,8 +166,8 @@ fileRoutes.post('/api/hermes/files/rename', async (ctx) => {
   }
 })
 
-// POST /api/hermes/files/mkdir  body: { path }
-fileRoutes.post('/api/hermes/files/mkdir', async (ctx) => {
+// POST /api/employee/files/mkdir  body: { path }
+fileRoutes.post('/api/employee/files/mkdir', async (ctx) => {
   const { path: relativePath } = ctx.request.body as { path?: string }
   if (!relativePath) {
     ctx.status = 400
@@ -184,8 +184,8 @@ fileRoutes.post('/api/hermes/files/mkdir', async (ctx) => {
   }
 })
 
-// POST /api/hermes/files/copy  body: { srcPath, destPath }
-fileRoutes.post('/api/hermes/files/copy', async (ctx) => {
+// POST /api/employee/files/copy  body: { srcPath, destPath }
+fileRoutes.post('/api/employee/files/copy', async (ctx) => {
   const { srcPath, destPath } = ctx.request.body as { srcPath?: string; destPath?: string }
   if (!srcPath || !destPath) {
     ctx.status = 400
@@ -203,8 +203,8 @@ fileRoutes.post('/api/hermes/files/copy', async (ctx) => {
   }
 })
 
-// POST /api/hermes/files/upload?path=  (multipart/form-data)
-fileRoutes.post('/api/hermes/files/upload', async (ctx) => {
+// POST /api/employee/files/upload?path=  (multipart/form-data)
+fileRoutes.post('/api/employee/files/upload', async (ctx) => {
   const targetDir = (ctx.query.path as string) || ''
   const contentType = ctx.get('content-type') || ''
   if (!contentType.startsWith('multipart/form-data')) {

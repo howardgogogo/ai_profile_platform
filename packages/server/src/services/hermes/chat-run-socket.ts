@@ -29,6 +29,8 @@ import { getModelContextLength } from './model-context'
 import { ChatContextCompressor, countTokens, SUMMARY_PREFIX } from '../../lib/context-compressor'
 import { getCompressionSnapshot } from '../../db/hermes/compression-snapshot'
 import { parseLLMJSON, parseToolArguments, parseAnthropicContentArray } from '../../lib/llm-json'
+import { desensitize } from '../../lib/desensitize'
+import { getSensitiveConfig } from './sensitive-config'
 import { logger } from '../logger'
 
 /**
@@ -136,6 +138,8 @@ interface SessionMessage {
   session_id: string
   role: string
   content: string
+  /** Desensitized content for display (when sensitiveEnabled) */
+  displayContent?: string
   hermesSessionId?: string
   tool_call_id?: string | null
   tool_calls?: any[] | null
@@ -179,6 +183,10 @@ export class ChatRunSocket {
   /** sessionId → session state (messages, working status, events, run tracking) */
   private sessionMap = new Map<string, SessionState>()
   private hermesSessionIds = new Map<string, any>()
+  /** Cached sensitive enabled flag */
+  private sensitiveEnabled: boolean = false
+  private sensitiveCacheTime: number = 0
+  private static readonly SENSITIVE_CACHE_TTL = 5000
 
   constructor(io: Server, gatewayManager: any) {
     this.nsp = io
@@ -217,6 +225,22 @@ export class ChatRunSocket {
       return next(new Error('Authentication failed'))
     }
     next()
+  }
+
+  // --- Check if sensitive mode is enabled ---
+  private async isSensitiveEnabled(): Promise<boolean> {
+    const now = Date.now()
+    if (now - this.sensitiveCacheTime < ChatRunSocket.SENSITIVE_CACHE_TTL) {
+      return this.sensitiveEnabled
+    }
+    try {
+      const config = await getSensitiveConfig()
+      this.sensitiveEnabled = config.enabled
+      this.sensitiveCacheTime = now
+      return this.sensitiveEnabled
+    } catch {
+      return false
+    }
   }
 
   // --- Connection handler ---
@@ -493,6 +517,9 @@ export class ChatRunSocket {
     const upstream = this.gatewayManager.getUpstream(profile).replace(/\/$/, '')
     const apiKey = this.gatewayManager.getApiKey(profile) || undefined
 
+    // Check sensitive mode for this run
+    const sensitiveEnabled = await this.isSensitiveEnabled()
+
     // Generate ephemeral session ID for Hermes (fresh session per run)
     const hermesSessionId = session_id
       ? `eph_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -514,6 +541,7 @@ export class ChatRunSocket {
 
       if (!skipUserMessage) {
         // Convert ContentBlock[] to string for storage
+        // 存储原始内容（AI需要），脱敏仅用于显示
         const inputStr = contentBlocksToString(input)
         state.messages.push({
           id: state.messages.length + 1,
@@ -531,7 +559,7 @@ export class ChatRunSocket {
           createSession({ id: session_id, profile, model, title: preview, preview })
         }
 
-        // Write user message to local DB immediately
+        // Write user message to local DB immediately (original content for AI)
         addMessage({
           session_id,
           role: 'user',
@@ -539,8 +567,7 @@ export class ChatRunSocket {
           timestamp: now,
         })
       } else {
-        // Dequeued: write the user message into both memory and DB so the
-        // backend transcript keeps the same run boundary as the client.
+        // Dequeued: write the user message into both memory and DB
         const inputStr = contentBlocksToString(input)
         state.messages.push({
           id: state.messages.length + 1,
@@ -981,7 +1008,12 @@ export class ChatRunSocket {
             logger.info('[chat-run-socket] upstream event: %s', parsed.event)
           }
 
-          // Track messages into sessionMap
+          // Desensitize for display only (NOT for storage or AI)
+          const applyDesensitize = (text: string): string => {
+            return sensitiveEnabled ? (desensitize(text) as string) : text
+          }
+
+          // Track messages into sessionMap (storage keeps original for AI)
           if (session_id) {
             const state = this.sessionMap.get(session_id)
             if (state) {
@@ -1005,15 +1037,20 @@ export class ChatRunSocket {
                     }
                   }
 
+                  // Store original for AI, desensitize only for display
+                  const displayText = applyDesensitize(deltaText)
+
                   if (last?.role === 'assistant' && last.finish_reason == null) {
-                    last.content += deltaText
+                    last.content += deltaText  // Original for AI
+                    last.displayContent = (last.displayContent || last.content) + displayText  // Desensitized for display
                   } else {
                     msgs.push({
                       id: msgs.length + 1,
                       session_id,
                       hermesSessionId,
                       role: 'assistant',
-                      content: deltaText,
+                      content: deltaText,  // Original for AI
+                      displayContent: displayText,  // Desensitized for display
                       timestamp: Math.floor(Date.now() / 1000),
                     })
                   }
@@ -1059,7 +1096,10 @@ export class ChatRunSocket {
                     m.hermesSessionId === hermesSessionId && m.role === 'tool' && !m.content
                   )
                   if (toolMsg && parsed.output) {
-                    toolMsg.content = typeof parsed.output === 'string' ? parsed.output : JSON.stringify(parsed.output)
+                    const output = typeof parsed.output === 'string' ? parsed.output : JSON.stringify(parsed.output)
+                    // Store original for AI, desensitize for display
+                    toolMsg.content = output  // Original for AI
+                    toolMsg.displayContent = applyDesensitize(output)  // Desensitized for display
                   }
                   break
                 }
@@ -1092,15 +1132,20 @@ export class ChatRunSocket {
                       }
                     }
 
+                    // Store original for AI, desensitize for display
+                    const displayContent = applyDesensitize(outputContent)
+
                     if (last?.role === 'assistant') {
-                      last.content = outputContent
+                      last.content = outputContent  // Original for AI
+                      last.displayContent = displayContent  // Desensitized for display
                     } else {
                       msgs.push({
                         id: msgs.length + 1,
                         session_id,
                         hermesSessionId,
                         role: 'assistant',
-                        content: outputContent,
+                        content: outputContent,  // Original for AI
+                        displayContent,  // Desensitized for display
                         timestamp: Math.floor(Date.now() / 1000),
                       })
                     }

@@ -19,6 +19,8 @@ import { getActiveProfileName } from '../../services/hermes/hermes-profile'
 import { getGroupChatServer } from '../../routes/hermes/group-chat'
 import { logger } from '../../services/logger'
 import type { ConversationSummary } from '../../services/hermes/conversations'
+import { getSensitiveConfig } from '../../services/hermes/sensitive-config'
+import { desensitize } from '../../lib/desensitize'
 
 function getPendingDeletedSessionIds(): Set<string> {
   return getGroupChatServer()?.getStorage().getPendingDeletedSessionIds() || new Set<string>()
@@ -96,19 +98,29 @@ export async function getConversationMessages(ctx: any) {
       ctx.body = { error: 'Conversation not found' }
       return
     }
+    const { enabled: sensitiveEnabled } = await getSensitiveConfig()
     const messages = detail.messages
       .filter(m => {
         if (humanOnly && m.role !== 'user' && m.role !== 'assistant') return false
         if (!m.content) return false
         return true
       })
-      .map(m => ({
-        id: m.id,
-        session_id: m.session_id,
-        role: m.role as 'user' | 'assistant',
-        content: m.content,
-        timestamp: m.timestamp,
-      }))
+      .map(m => {
+        const base = {
+          id: m.id,
+          session_id: m.session_id,
+          role: m.role as 'user' | 'assistant',
+          content: m.content,
+          timestamp: m.timestamp,
+        }
+        if (sensitiveEnabled) {
+          return {
+            ...base,
+            displayContent: desensitize(m.content || ''),
+          }
+        }
+        return base
+      })
     ctx.body = {
       session_id: ctx.params.id,
       messages,
@@ -223,6 +235,17 @@ export async function get(ctx: any) {
       ctx.status = 404
       ctx.body = { error: 'Session not found' }
       return
+    }
+    // Apply desensitization for display if sensitive mode is enabled
+    const { enabled: sensitiveEnabled } = await getSensitiveConfig()
+    if (sensitiveEnabled && session.messages) {
+      session.messages = session.messages.map(msg => {
+        const desensitizedContent = desensitize(msg.content || '')
+        return {
+          ...msg,
+          displayContent: desensitizedContent,
+        }
+      })
     }
     ctx.body = session
     return

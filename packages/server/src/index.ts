@@ -114,7 +114,7 @@ export async function bootstrap() {
       ctx.path === '/health' ||
       ctx.path === '/upload' ||
       ctx.path === '/webhook' ||
-      ctx.path === '/api/hermes/terminal'
+      ctx.path === '/api/employee/terminal'
     ) {
       return next()
     }
@@ -156,7 +156,7 @@ export async function bootstrap() {
   server.on('upgrade', (req: any, socket: any) => {
     const url = new URL(req.url || '', `http://${req.headers.host}`)
     // Allow Socket.IO namespaces (/socket.io/, /chat-run/, /group-chat/)
-    if (url.pathname !== '/api/hermes/terminal' &&
+    if (url.pathname !== '/api/employee/terminal' &&
         !url.pathname.startsWith('/socket.io/') &&
         !url.pathname.startsWith('/chat-run/') &&
         !url.pathname.startsWith('/group-chat/')) {

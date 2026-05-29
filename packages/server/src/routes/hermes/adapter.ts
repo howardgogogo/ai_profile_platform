@@ -771,7 +771,7 @@ mcpRoutes.delete('/api/employees/:employeeId/model', ctx => {
 })
 
 // Employee container info
-mcpRoutes.get('/api/hermes/employees/:name/container/info', ctx => {
+mcpRoutes.get('/api/employee/employees/:name/container/info', ctx => {
   ctx.body = { container_name: null, status: 'none', docker_id: null, created_at: null }
 })
 
@@ -788,12 +788,12 @@ mcpRoutes.delete('/api/admin/employees/:employeeId/container', ctx => {
 })
 
 // Knowledge files for a profile
-mcpRoutes.get('/api/hermes/profiles/:name/knowledge', ctx => {
+mcpRoutes.get('/api/employee/profiles/:name/knowledge', ctx => {
   ctx.body = { files: [] }
 })
 
 // Slash commands (Hermes gateway does not expose this endpoint)
-mcpRoutes.get('/api/hermes/commands', ctx => {
+mcpRoutes.get('/api/employee/commands', ctx => {
   ctx.body = { commands: [] }
 })
 

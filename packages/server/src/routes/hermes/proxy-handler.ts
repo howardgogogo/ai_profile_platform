@@ -55,9 +55,9 @@ function resolveProfile(ctx: Context): string {
     return headerProfile
   }
 
-  // Priority 2: extract from URL path like /api/hermes/{profile}/v1/...
+  // Priority 2: extract from URL path like /api/employee/{profile}/v1/...
   const path = ctx.path
-  const match = path.match(/^\/api\/hermes\/([a-zA-Z0-9_-]+)\/(v1\/|api\/)/)
+  const match = path.match(/^\/api\/employee\/([a-zA-Z0-9_-]+)\/(v1\/|api\/)/)
   if (match) {
     return match[1]
   }
@@ -193,17 +193,17 @@ export async function proxy(ctx: Context) {
   const profile = resolveProfile(ctx)
   const upstream = resolveUpstream(ctx)
   // Rewrite paths:
-  //   /api/hermes/{profile}/v1/* → /v1/*  (profile-specific gateway API)
-  //   /api/hermes/{profile}/api/* → /api/*  (profile-specific gateway API)
-  //   /api/hermes/v1/* → /v1/*          (legacy without profile)
-  //   /api/hermes/* → /api/*            (legacy without profile)
+  //   /api/employee/{profile}/v1/* → /v1/*  (profile-specific gateway API)
+  //   /api/employee/{profile}/api/* → /api/*  (profile-specific gateway API)
+  //   /api/employee/v1/* → /v1/*          (legacy without profile)
+  //   /api/employee/* → /api/*            (legacy without profile)
   let upstreamPath = ctx.path
-  if (/^\/api\/hermes\/[a-zA-Z0-9_-]+\/v1\//.test(ctx.path)) {
-    upstreamPath = ctx.path.replace(/^\/api\/hermes\/[a-zA-Z0-9_-]+\/v1\//, '/v1/')
-  } else if (/^\/api\/hermes\/[a-zA-Z0-9_-]+\/api\//.test(ctx.path)) {
-    upstreamPath = ctx.path.replace(/^\/api\/hermes\/[a-zA-Z0-9_-]+\/api\//, '/api/')
+  if (/^\/api\/employee\/[a-zA-Z0-9_-]+\/v1\//.test(ctx.path)) {
+    upstreamPath = ctx.path.replace(/^\/api\/employee\/[a-zA-Z0-9_-]+\/v1\//, '/v1/')
+  } else if (/^\/api\/employee\/[a-zA-Z0-9_-]+\/api\//.test(ctx.path)) {
+    upstreamPath = ctx.path.replace(/^\/api\/employee\/[a-zA-Z0-9_-]+\/api\//, '/api/')
   } else {
-    upstreamPath = ctx.path.replace(/^\/api\/hermes\/v1/, '/v1').replace(/^\/api\/hermes\//, '/api/')
+    upstreamPath = ctx.path.replace(/^\/api\/employee\/v1/, '/v1').replace(/^\/api\/employee\//, '/api/')
   }
   const params = new URLSearchParams(ctx.search || '')
   params.delete('token')

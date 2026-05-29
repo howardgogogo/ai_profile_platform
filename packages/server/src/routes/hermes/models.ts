@@ -3,13 +3,13 @@ import * as ctrl from '../../controllers/hermes/models'
 
 export const modelRoutes = new Router()
 
-modelRoutes.get('/api/hermes/available-models', ctrl.getAvailable)
-modelRoutes.get('/api/hermes/models', ctrl.getAvailable)
-modelRoutes.get('/api/hermes/models/config', ctrl.getConfigModels)
-modelRoutes.put('/api/hermes/models/config', ctrl.setConfigModel)
+modelRoutes.get('/api/employee/available-models', ctrl.getAvailable)
+modelRoutes.get('/api/employee/models', ctrl.getAvailable)
+modelRoutes.get('/api/employee/models/config', ctrl.getConfigModels)
+modelRoutes.put('/api/employee/models/config', ctrl.setConfigModel)
 
 // Model context routes - temporarily disabled due to TS compilation issue
-// modelRoutes.get('/api/hermes/model-context', ctrl.getModelContext)
-// modelRoutes.get('/api/hermes/model-context/:provider/:model', ctrl.getModelContext)
-// modelRoutes.put('/api/hermes/model-context/:provider/:model', ctrl.updateModelContext)
-// modelRoutes.put('/api/hermes/model-context', ctrl.updateModelContext)
+// modelRoutes.get('/api/employee/model-context', ctrl.getModelContext)
+// modelRoutes.get('/api/employee/model-context/:provider/:model', ctrl.getModelContext)
+// modelRoutes.put('/api/employee/model-context/:provider/:model', ctrl.updateModelContext)
+// modelRoutes.put('/api/employee/model-context', ctrl.updateModelContext)

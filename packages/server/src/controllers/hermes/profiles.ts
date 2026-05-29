@@ -13,7 +13,7 @@ function getAvatarUrl(profileName: string, token?: string): string | undefined {
   const avatarPath = getAvatarRelativePath(profileName)
   if (!avatarPath) return undefined
   const tokenParam = token ? `?token=${token}` : ''
-  return `/api/hermes/employees/${encodeURIComponent(profileName)}/avatar${tokenParam}`
+  return `/api/employee/employees/${encodeURIComponent(profileName)}/avatar${tokenParam}`
 }
 
 export async function list(ctx: any) {

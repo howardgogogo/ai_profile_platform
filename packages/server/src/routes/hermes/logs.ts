@@ -3,5 +3,5 @@ import * as ctrl from '../../controllers/hermes/logs'
 
 export const logRoutes = new Router()
 
-logRoutes.get('/api/hermes/logs', ctrl.list)
-logRoutes.get('/api/hermes/logs/:name', ctrl.read)
+logRoutes.get('/api/employee/logs', ctrl.list)
+logRoutes.get('/api/employee/logs/:name', ctrl.read)

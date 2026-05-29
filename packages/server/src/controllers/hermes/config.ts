@@ -146,6 +146,11 @@ export async function updateConfig(ctx: any) {
     const config = await readConfig()
     config[section] = deepMerge(config[section] || {}, values)
     await writeConfig(config)
+    // Clear sensitive config cache when sensitive section is updated
+    if (section === 'sensitive') {
+      const { clearSensitiveConfigCache } = await import('../../services/hermes/sensitive-config')
+      clearSensitiveConfigCache()
+    }
     if (PLATFORM_SECTIONS.has(section)) { await restartGateway() }
     ctx.body = { success: true }
   } catch (err: any) {

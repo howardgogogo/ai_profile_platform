@@ -3,6 +3,6 @@ import * as ctrl from '../../controllers/hermes/providers'
 
 export const providerRoutes = new Router()
 
-providerRoutes.post('/api/hermes/config/providers', ctrl.create)
-providerRoutes.put('/api/hermes/config/providers/:poolKey', ctrl.update)
-providerRoutes.delete('/api/hermes/config/providers/:poolKey', ctrl.remove)
+providerRoutes.post('/api/employee/config/providers', ctrl.create)
+providerRoutes.put('/api/employee/config/providers/:poolKey', ctrl.update)
+providerRoutes.delete('/api/employee/config/providers/:poolKey', ctrl.remove)

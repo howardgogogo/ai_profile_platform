@@ -3,4 +3,4 @@ import * as ctrl from '../controllers/update'
 
 export const updateRoutes = new Router()
 
-updateRoutes.post('/api/hermes/update', ctrl.handleUpdate)
+updateRoutes.post('/api/employee/update', ctrl.handleUpdate)
