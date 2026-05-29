@@ -357,14 +357,14 @@ export async function changePassword(oldPassword: string, newPassword: string): 
 // ---------------------------------------------------------------------------
 
 export async function listAgents(): Promise<AgentListResult> {
-  return fetchJSON<AgentListResult>('/api/hermes/profiles')
+  return fetchJSON<AgentListResult>('/api/employee/profiles')
 }
 
 export async function createAgent(
   name: string,
   workspace?: string,
 ): Promise<AgentInfo> {
-  return fetchJSON<AgentInfo>('/api/hermes/profiles', {
+  return fetchJSON<AgentInfo>('/api/employee/profiles', {
     method: 'POST',
     body: JSON.stringify({ name, workspace }),
   })
@@ -374,7 +374,7 @@ export async function updateAgent(
   agentId: string,
   updates: { name?: string; workspace?: string; model?: string; avatar?: string },
 ): Promise<Record<string, unknown>> {
-  return fetchJSON<Record<string, unknown>>(`/api/hermes/profiles/${encodeURIComponent(agentId)}`, {
+  return fetchJSON<Record<string, unknown>>(`/api/employee/profiles/${encodeURIComponent(agentId)}`, {
     method: 'PUT',
     body: JSON.stringify(updates),
   })
@@ -385,7 +385,7 @@ export async function deleteAgent(
   deleteFiles?: boolean,
 ): Promise<void> {
   const params = deleteFiles ? '?delete_files=true' : ''
-  await fetchJSON<unknown>(`/api/hermes/profiles/${encodeURIComponent(agentId)}${params}`, {
+  await fetchJSON<unknown>(`/api/employee/profiles/${encodeURIComponent(agentId)}${params}`, {
     method: 'DELETE',
   })
 }
@@ -393,14 +393,14 @@ export async function deleteAgent(
 export async function listAgentFiles(
   agentId: string,
 ): Promise<AgentFilesResult> {
-  return fetchJSON<AgentFilesResult>(`/api/hermes/profiles/${encodeURIComponent(agentId)}/files`)
+  return fetchJSON<AgentFilesResult>(`/api/employee/profiles/${encodeURIComponent(agentId)}/files`)
 }
 
 export async function getAgentFile(
   agentId: string,
   name: string,
 ): Promise<AgentFileContent> {
-  return fetchJSON<AgentFileContent>(`/api/hermes/profiles/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`)
+  return fetchJSON<AgentFileContent>(`/api/employee/profiles/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`)
 }
 
 export async function setAgentFile(
@@ -409,7 +409,7 @@ export async function setAgentFile(
   content: string,
 ): Promise<void> {
   await fetchJSON<unknown>(
-    `/api/hermes/profiles/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
+    `/api/employee/profiles/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
     {
       method: 'PUT',
       body: JSON.stringify({ content }),
@@ -422,7 +422,7 @@ export async function setAgentFile(
 // ---------------------------------------------------------------------------
 
 export async function listSessions(): Promise<Session[]> {
-  const res = await fetchJSON<{ sessions: any[] }>('/api/hermes/sessions')
+  const res = await fetchJSON<{ sessions: any[] }>('/api/employee/sessions')
   return (res.sessions || []).map((s: any) => ({
     key: s.id,
     title: s.title || null,
@@ -433,7 +433,7 @@ export async function listSessions(): Promise<Session[]> {
 }
 
 export async function listRecentSessions(limit = 5): Promise<Session[]> {
-  const res = await fetchJSON<{ sessions: any[] }>(`/api/hermes/sessions?limit=${limit}`)
+  const res = await fetchJSON<{ sessions: any[] }>(`/api/employee/sessions?limit=${limit}`)
   return (res.sessions || []).map((s: any) => ({
     key: s.id,
     title: s.title || null,
@@ -579,11 +579,11 @@ export function visibleSessionMessages(messages: ChatHistoryMessage[] = []): Cha
 }
 
 export async function getSession(key: string): Promise<SessionDetail> {
-  return fetchJSON<SessionDetail>(`/api/hermes/sessions/${encodeURIComponent(key)}`)
+  return fetchJSON<SessionDetail>(`/api/employee/sessions/${encodeURIComponent(key)}`)
 }
 
 export async function deleteSession(key: string): Promise<void> {
-  await fetchJSON<unknown>(`/api/hermes/sessions/${encodeURIComponent(key)}`, {
+  await fetchJSON<unknown>(`/api/employee/sessions/${encodeURIComponent(key)}`, {
     method: 'DELETE',
   })
 }
@@ -593,7 +593,7 @@ export async function updateSessionTitle(
   title: string,
 ): Promise<{ ok: boolean; key: string; title: string | null }> {
   return fetchJSON<{ ok: boolean; key: string; title: string | null }>(
-    `/api/hermes/sessions/${encodeURIComponent(key)}/rename`,
+    `/api/employee/sessions/${encodeURIComponent(key)}/rename`,
     {
       method: 'PUT',
       body: JSON.stringify({ title }),
@@ -706,8 +706,8 @@ export async function uploadFileToWorkspace(
   // If employeeId is provided, proxy to the employee's container
   // Otherwise fall back to direct upload (for backward compatibility)
   const endpoint = employeeId
-    ? `/api/hermes/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
-    : `/api/hermes/filemanager/upload`
+    ? `/api/employee/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
+    : `/api/employee/filemanager/upload`
 
   const res = await fetch(`${API_URL}${endpoint}`, {
     method: 'POST',
@@ -727,11 +727,11 @@ export async function uploadFileToWorkspace(
 
 export async function listSlashCommands(agentId?: string): Promise<SlashCommandsResult> {
   const params = agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''
-  return fetchJSON<SlashCommandsResult>(`/api/hermes/commands${params}`)
+  return fetchJSON<SlashCommandsResult>(`/api/employee/commands${params}`)
 }
 
 export async function listSkills(): Promise<Skill[]> {
-  const data = await fetchJSON<{ categories: Array<{ skills: Skill[] }>; archived: Skill[] }>('/api/hermes/skills')
+  const data = await fetchJSON<{ categories: Array<{ skills: Skill[] }>; archived: Skill[] }>('/api/employee/skills')
   // Flatten skills from all categories
   const allSkills: Skill[] = []
   for (const cat of (data.categories || [])) {
@@ -743,13 +743,13 @@ export async function listSkills(): Promise<Skill[]> {
 }
 
 export async function deleteSkill(name: string): Promise<void> {
-  await fetchJSON(`/api/hermes/skills/${encodeURIComponent(name)}`, {
+  await fetchJSON(`/api/employee/skills/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   })
 }
 
 export async function toggleSkill(name: string, enabled: boolean): Promise<void> {
-  await fetchJSON('/api/hermes/skills/toggle', {
+  await fetchJSON('/api/employee/skills/toggle', {
     method: 'PUT',
     body: JSON.stringify({ name, enabled }),
   })
@@ -763,7 +763,7 @@ export async function uploadSkillZip(file: File): Promise<Skill> {
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(`${API_URL}/api/hermes/skills/upload`, {
+  const res = await fetch(`${API_URL}/api/employee/skills/upload`, {
     method: 'POST',
     headers,
     body: formData,
@@ -776,16 +776,16 @@ export async function uploadSkillZip(file: File): Promise<Skill> {
 }
 
 export function downloadSkillUrl(name: string): string {
-  return `${API_URL}/api/hermes/skills/${encodeURIComponent(name)}/download`
+  return `${API_URL}/api/employee/skills/${encodeURIComponent(name)}/download`
 }
 
 export async function getStatus(): Promise<Record<string, unknown>> {
-  return fetchJSON<Record<string, unknown>>('/api/hermes/status')
+  return fetchJSON<Record<string, unknown>>('/api/employee/status')
 }
 
 export async function ping(): Promise<{ message: string }> {
   // Check the user's OpenClaw container status, not just the gateway
-  return fetchJSON<{ message: string }>('/api/hermes/ping')
+  return fetchJSON<{ message: string }>('/api/employee/ping')
 }
 
 // ---------------------------------------------------------------------------
@@ -806,7 +806,7 @@ export interface ContainerInfo {
 }
 
 export async function getContainerInfo(): Promise<ContainerInfo> {
-  return fetchJSON<ContainerInfo>('/api/hermes/container/info')
+  return fetchJSON<ContainerInfo>('/api/employee/container/info')
 }
 
 export interface DoctorFixResult {
@@ -817,7 +817,7 @@ export interface DoctorFixResult {
 }
 
 export async function runDoctorFix(): Promise<DoctorFixResult> {
-  return fetchJSON<DoctorFixResult>('/api/hermes/container/doctor-fix', {
+  return fetchJSON<DoctorFixResult>('/api/employee/container/doctor-fix', {
     method: 'POST',
   })
 }
@@ -847,6 +847,17 @@ export interface CronJob {
 }
 
 function normalizeCronJob(j: any): CronJob {
+  // Handle nested message fields from various API response shapes
+  let message = ''
+  if (j.message != null && j.message !== '') message = j.message
+  else if (j.prompt != null && j.prompt !== '') message = j.prompt
+  else if (j.text != null && j.text !== '') message = j.text
+  else if (j.content != null && j.content !== '') message = j.content
+  else if (j.description != null && j.description !== '') message = j.description
+  else if (j.schedule?.prompt) message = j.schedule.prompt
+  else if (j.schedule?.message) message = j.schedule.message
+  else if (j.schedule?.text) message = j.schedule.text
+
   return {
     id: j.id || j.job_id || '',
     name: j.name || '',
@@ -855,7 +866,7 @@ function normalizeCronJob(j: any): CronJob {
     schedule_display: j.schedule_display || j.schedule?.display || '',
     schedule_expr: j.schedule?.expr || null,
     schedule_every_ms: j.schedule?.minutes ? j.schedule.minutes * 60000 : null,
-    message: j.message || j.prompt || '',
+    message,
     deliver: !!j.deliver && j.deliver !== 'local',
     channel: j.deliver && j.deliver !== 'local' ? j.deliver : null,
     to: j.origin?.chat_id || null,
@@ -871,7 +882,7 @@ export async function listCronJobs(includeDisabled = true, profile?: string): Pr
   let params = ''
   if (profile) params += `profile=${encodeURIComponent(profile)}&`
   if (includeDisabled) params += 'include_disabled=true'
-  const data = await fetchJSON<any>(`/api/hermes/cron/jobs${params ? '?' + params : ''}`)
+  const data = await fetchJSON<any>(`/api/employee/cron/jobs${params ? '?' + params : ''}`)
   const jobs: any[] = Array.isArray(data) ? data : (data.jobs || [])
   return jobs.map(normalizeCronJob)
 }
@@ -890,7 +901,7 @@ export async function createCronJob(params: {
   const { profile, ...body } = params
   const headers: Record<string, string> = {}
   if (profile) headers['x-hermes-profile'] = profile
-  const data = await fetchJSON<any>('/api/hermes/cron/jobs', {
+  const data = await fetchJSON<any>('/api/employee/cron/jobs', {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
@@ -903,7 +914,7 @@ export async function deleteCronJob(jobId: string): Promise<void> {
   const token = getAccessToken()
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${API_URL}/api/hermes/cron/jobs/${encodeURIComponent(jobId)}`, {
+  const res = await fetch(`${API_URL}/api/employee/cron/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',
     headers,
   })
@@ -914,7 +925,7 @@ export async function deleteCronJob(jobId: string): Promise<void> {
 
 export async function toggleCronJob(jobId: string, enabled: boolean): Promise<CronJob> {
   const data = await fetchJSON<any>(
-    `/api/hermes/cron/jobs/${encodeURIComponent(jobId)}/toggle`,
+    `/api/employee/cron/jobs/${encodeURIComponent(jobId)}/toggle`,
     {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
@@ -926,8 +937,70 @@ export async function toggleCronJob(jobId: string, enabled: boolean): Promise<Cr
 
 export async function runCronJob(jobId: string): Promise<void> {
   await fetchJSON<unknown>(
-    `/api/hermes/cron/jobs/${encodeURIComponent(jobId)}/run`,
+    `/api/employee/cron/jobs/${encodeURIComponent(jobId)}/run`,
     { method: 'POST' },
+  )
+}
+
+export async function updateCronJob(jobId: string, params: {
+  name?: string
+  message?: string
+  every_seconds?: number
+  cron_expr?: string
+  at_iso?: string
+  deliver?: boolean
+  channel?: string
+  to?: string
+  profile?: string
+}): Promise<CronJob> {
+  const data = await fetchJSON<any>(
+    `/api/employee/cron/jobs/${encodeURIComponent(jobId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(params),
+    },
+  )
+  return data as CronJob
+}
+
+export async function getCronJob(jobId: string): Promise<CronJob> {
+  const data = await fetchJSON<any>(
+    `/api/employee/cron/jobs/${encodeURIComponent(jobId)}`,
+  )
+  const job = data.job || data
+  return normalizeCronJob(job)
+}
+
+// ---------------------------------------------------------------------------
+// Cron Run History
+// ---------------------------------------------------------------------------
+
+export interface RunEntry {
+  jobId: string
+  fileName: string
+  runTime: string
+  size: number
+  hasOutput?: boolean
+  status?: string | null
+  error?: string | null
+}
+
+export interface RunDetail {
+  jobId: string
+  fileName: string
+  runTime: string
+  content: string
+}
+
+export async function listCronRuns(jobId?: string): Promise<RunEntry[]> {
+  const params = jobId ? `?jobId=${encodeURIComponent(jobId)}` : ''
+  const data = await fetchJSON<{ runs: RunEntry[] }>(`/api/cron-history${params}`)
+  return data?.runs ?? []
+}
+
+export async function readCronRun(jobId: string, fileName: string): Promise<RunDetail> {
+  return fetchJSON<RunDetail>(
+    `/api/cron-history/${encodeURIComponent(jobId)}/${encodeURIComponent(fileName)}`,
   )
 }
 
@@ -958,14 +1031,14 @@ export interface ModelsResult {
 
 export async function listModels(): Promise<ModelsResult> {
   // Get providers and available models from config endpoint
-  // /api/hermes/models/config returns models from PROVIDER_PRESETS as fallback when no API keys configured
+  // /api/employee/models/config returns models from PROVIDER_PRESETS as fallback when no API keys configured
   try {
     const config = await fetchJSON<{
       default_model: string;
       configured_providers: Record<string, any>;
       models: ModelChoice[];
       profile_models?: ProfileModel[]
-    }>('/api/hermes/models/config')
+    }>('/api/employee/models/config')
     return {
       models: config.models || [],
       configuredModel: config.default_model || '',
@@ -986,7 +1059,7 @@ export async function updateModelsConfig(params: {
   providers?: Record<string, unknown>
   defaultModel?: string
 }): Promise<void> {
-  await fetchJSON<unknown>('/api/hermes/models/config', {
+  await fetchJSON<unknown>('/api/employee/models/config', {
     method: 'PUT',
     body: JSON.stringify(params),
   })
@@ -1024,13 +1097,13 @@ export interface FileContentResult {
 
 export async function browseFiles(dirPath = ''): Promise<BrowseResult> {
   const params = dirPath ? `?path=${encodeURIComponent(dirPath)}` : ''
-  return fetchJSON<BrowseResult>(`/api/hermes/files/list${params}`)
+  return fetchJSON<BrowseResult>(`/api/employee/files/list${params}`)
 }
 
 export async function downloadFileUrl(filePath: string): Promise<string> {
   const token = getAccessToken()
   const params = `?path=${encodeURIComponent(filePath)}`
-  return `${API_URL}/api/hermes/filemanager/download${params}${token ? `&token=${token}` : ''}`
+  return `${API_URL}/api/employee/filemanager/download${params}${token ? `&token=${token}` : ''}`
 }
 
 export async function uploadFile(file: File, dirPath = '', employeeId?: string): Promise<FileEntry> {
@@ -1044,8 +1117,8 @@ export async function uploadFile(file: File, dirPath = '', employeeId?: string):
 
   // If employeeId is provided, proxy to the employee's container
   const endpoint = employeeId
-    ? `/api/hermes/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
-    : `/api/hermes/filemanager/upload`
+    ? `/api/employee/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
+    : `/api/employee/filemanager/upload`
 
   const res = await fetch(`${API_URL}${endpoint}`, {
     method: 'POST',
@@ -1061,14 +1134,14 @@ export async function uploadFile(file: File, dirPath = '', employeeId?: string):
 
 export async function deleteFile(filePath: string): Promise<void> {
   await fetchJSON<unknown>(
-    `/api/hermes/files/delete?path=${encodeURIComponent(filePath)}`,
+    `/api/employee/files/delete?path=${encodeURIComponent(filePath)}`,
     { method: 'DELETE' },
   )
 }
 
 export async function createDirectory(dirPath: string): Promise<void> {
   await fetchJSON<unknown>(
-    `/api/hermes/files/mkdir?path=${encodeURIComponent(dirPath)}`,
+    `/api/employee/files/mkdir?path=${encodeURIComponent(dirPath)}`,
     { method: 'POST' },
   )
 }
@@ -1088,7 +1161,7 @@ export async function searchSkills(
   limit = 10,
 ): Promise<{ results: SkillSearchResult[] }> {
   return fetchJSON<{ results: SkillSearchResult[] }>(
-    '/api/hermes/marketplaces/skills/search',
+    '/api/employee/marketplaces/skills/search',
     {
       method: 'POST',
       body: JSON.stringify({ query, limit }),
@@ -1100,7 +1173,7 @@ export async function installSkill(
   slug: string,
 ): Promise<{ ok: boolean; output: string }> {
   return fetchJSON<{ ok: boolean; output: string }>(
-    '/api/hermes/marketplaces/skills/install',
+    '/api/employee/marketplaces/skills/install',
     {
       method: 'POST',
       body: JSON.stringify({ slug }),
@@ -1127,7 +1200,7 @@ export interface GitScanResult {
 
 export async function scanGitSkills(url: string): Promise<GitScanResult> {
   return fetchJSON<GitScanResult>(
-    '/api/hermes/marketplaces/git/scan-skills',
+    '/api/employee/marketplaces/git/scan-skills',
     {
       method: 'POST',
       body: JSON.stringify({ url }),
@@ -1140,7 +1213,7 @@ export async function installGitSkills(
   skillNames: string[],
 ): Promise<{ ok: boolean; installed: string[]; errors: string[] }> {
   return fetchJSON<{ ok: boolean; installed: string[]; errors: string[] }>(
-    '/api/hermes/marketplaces/git/install-skills',
+    '/api/employee/marketplaces/git/install-skills',
     {
       method: 'POST',
       body: JSON.stringify({ cacheKey, skillNames }),
@@ -1153,17 +1226,17 @@ export async function installGitSkills(
 // ---------------------------------------------------------------------------
 
 export async function restartGateway(): Promise<{ success: boolean; message: string }> {
-  return fetchJSON<{ success: boolean; message: string }>('/api/hermes/settings/gateway/restart', {
+  return fetchJSON<{ success: boolean; message: string }>('/api/employee/settings/gateway/restart', {
     method: 'POST',
   })
 }
 
 export async function startGateway(name: string): Promise<void> {
-  await fetchJSON(`/api/hermes/gateways/${encodeURIComponent(name)}/start`, { method: 'POST' })
+  await fetchJSON(`/api/employee/gateways/${encodeURIComponent(name)}/start`, { method: 'POST' })
 }
 
 export async function stopGateway(name: string): Promise<void> {
-  await fetchJSON(`/api/hermes/gateways/${encodeURIComponent(name)}/stop`, { method: 'POST' })
+  await fetchJSON(`/api/employee/gateways/${encodeURIComponent(name)}/stop`, { method: 'POST' })
 }
 
 export interface GatewayStatus {
@@ -1176,7 +1249,7 @@ export interface GatewayStatus {
 }
 
 export async function listGateways(): Promise<{ gateways: GatewayStatus[] }> {
-  return fetchJSON<{ gateways: GatewayStatus[] }>('/api/hermes/gateways')
+  return fetchJSON<{ gateways: GatewayStatus[] }>('/api/employee/gateways')
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,18 +1269,18 @@ export interface PluginInfo {
 }
 
 export async function listPlugins(): Promise<PluginInfo[]> {
-  return fetchJSON<PluginInfo[]>('/api/hermes/plugins')
+  return fetchJSON<PluginInfo[]>('/api/employee/plugins')
 }
 
 export async function installPlugin(spec: string): Promise<{ ok: boolean; output: string }> {
-  return fetchJSON<{ ok: boolean; output: string }>('/api/hermes/plugins/install', {
+  return fetchJSON<{ ok: boolean; output: string }>('/api/employee/plugins/install', {
     method: 'POST',
     body: JSON.stringify({ spec }),
   })
 }
 
 export async function uninstallPlugin(name: string): Promise<{ ok: boolean }> {
-  return fetchJSON<{ ok: boolean }>(`/api/hermes/plugins/${encodeURIComponent(name)}`, {
+  return fetchJSON<{ ok: boolean }>(`/api/employee/plugins/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   })
 }
@@ -1217,7 +1290,7 @@ export async function logoutChannel(
   accountId?: string,
 ): Promise<Record<string, unknown>> {
   return fetchJSON<Record<string, unknown>>(
-    `/api/hermes/channels/${encodeURIComponent(channelType)}/logout`,
+    `/api/employee/channels/${encodeURIComponent(channelType)}/logout`,
     {
       method: 'POST',
       body: JSON.stringify({ accountId }),
@@ -1253,7 +1326,9 @@ export interface AIEmployee {
 }
 
 export async function listEmployees(): Promise<{ employees: AIEmployee[] }> {
-  const data = await fetchJSON<{ profiles: HermesProfile[] }>('/api/hermes/profiles')
+  const data = await fetchJSON<{ profiles: HermesProfile[] }>('/api/employee/profiles', {
+    headers: { 'Cache-Control': 'no-cache' },
+  })
   return {
     employees: (data.profiles || []).map(profileToEmployee)
   }
@@ -1309,7 +1384,7 @@ function profileToEmployee(p: HermesProfile): AIEmployee {
 }
 
 export async function getEmployee(employeeId: string): Promise<AIEmployee> {
-  const data = await fetchJSON<{ profile: HermesProfile }>(`/api/hermes/profiles/${encodeURIComponent(employeeId)}`)
+  const data = await fetchJSON<{ profile: HermesProfile }>(`/api/employee/profiles/${encodeURIComponent(employeeId)}`)
   return profileToEmployee(data.profile)
 }
 
@@ -1327,7 +1402,7 @@ export async function createEmployee(data: {
   status?: string
   is_core?: boolean
 }): Promise<{ id: string; name: string; message: string }> {
-  const created = await fetchJSON<{ id?: string; name?: string; message?: string }>('/api/hermes/profiles', {
+  const created = await fetchJSON<{ id?: string; name?: string; message?: string }>('/api/employee/profiles', {
     method: 'POST',
     body: JSON.stringify({ name: data.id }),
   })
@@ -1367,7 +1442,7 @@ export async function updateEmployee(employeeId: string, data: {
   is_core?: boolean
 }): Promise<{ id: string; name: string; message: string }> {
   return fetchJSON<{ id: string; name: string; message: string }>(
-    `/api/hermes/employees/${encodeURIComponent(employeeId)}`,
+    `/api/employee/employees/${encodeURIComponent(employeeId)}`,
     {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -1377,7 +1452,14 @@ export async function updateEmployee(employeeId: string, data: {
 
 export async function deleteEmployee(employeeId: string): Promise<{ id: string; message: string }> {
   return fetchJSON<{ id: string; message: string }>(
-    `/api/hermes/profiles/${encodeURIComponent(employeeId)}`,
+    `/api/employee/employees/${encodeURIComponent(employeeId)}`,
+    { method: 'DELETE', headers: { 'Cache-Control': 'no-cache' } },
+  )
+}
+
+export async function deleteProfile(name: string): Promise<{ success: boolean }> {
+  return fetchJSON<{ success: boolean }>(
+    `/api/employee/profiles/${encodeURIComponent(name)}`,
     { method: 'DELETE' },
   )
 }
@@ -1396,7 +1478,7 @@ export interface EmployeeContainerInfo {
 
 export async function getEmployeeContainerInfo(employeeId: string): Promise<EmployeeContainerInfo> {
   return fetchJSON<EmployeeContainerInfo>(
-    `/api/hermes/employees/${encodeURIComponent(employeeId)}/container/info`
+    `/api/employee/employees/${encodeURIComponent(employeeId)}/container/info`
   )
 }
 

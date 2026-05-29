@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Plus, Trash2, Play, Pause, RefreshCw, Loader2, AlertCircle, Clock, X, Search, ChevronDown } from 'lucide-react'
-import type { CronJob, AIEmployee } from '../lib/api'
-import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob, listEmployees, listGateways } from '../lib/api'
+import { Plus, Trash2, Play, Pause, RefreshCw, Loader2, AlertCircle, Clock, X, Search, ChevronDown, ChevronUp, Pencil } from 'lucide-react'
+import type { CronJob, AIEmployee, RunEntry } from '../lib/api'
+import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob, listEmployees, listGateways, listCronRuns, readCronRun, getCronJob, updateCronJob } from '../lib/api'
+import MarkdownContent from '../components/MarkdownContent'
 
 export default function CronJobs() {
   const [jobs, setJobs] = useState<CronJob[]>([])
@@ -13,6 +14,14 @@ export default function CronJobs() {
   const [deleting, setDeleting] = useState(false)
   const [runningId, setRunningId] = useState<string | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [employees, setEmployees] = useState<AIEmployee[]>([])
+  const [selectedRole, setSelectedRole] = useState<string>('')
+  const [runHistory, setRunHistory] = useState<RunEntry[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [expandedRuns, setExpandedRuns] = useState<Record<string, string>>({})
+  const [loadingRuns, setLoadingRuns] = useState<Record<string, boolean>>({})
+  const [editTarget, setEditTarget] = useState<CronJob | null>(null)
 
   const fetchJobs = useCallback(async (showLoader = false) => {
     if (showLoader) setLoading(true)
@@ -46,6 +55,18 @@ export default function CronJobs() {
   }, [])
 
   useEffect(() => { fetchJobs(true) }, [fetchJobs])
+
+  // Fetch employees for role filter
+  useEffect(() => {
+    listEmployees().then(data => {
+      setEmployees(data.employees.filter((emp: AIEmployee) => emp.status === 'published'))
+    }).catch(() => {})
+  }, [])
+
+  // Filter jobs by selected role (profile name)
+  const filteredJobs = selectedRole
+    ? jobs.filter(j => j.profile === selectedRole)
+    : jobs
 
   const handleRefresh = () => { setRefreshing(true); fetchJobs() }
 
@@ -92,6 +113,53 @@ export default function CronJobs() {
     setShowCreate(false)
   }
 
+  const handleEdited = (updated: CronJob) => {
+    setJobs(prev => prev.map(j => j.id === updated.id ? updated : j))
+    setEditTarget(null)
+  }
+
+  // Fetch run history when footer panel is opened
+  useEffect(() => {
+    if (historyOpen) {
+      setHistoryLoading(true)
+      listCronRuns()
+        .then(setRunHistory)
+        .catch(() => setRunHistory([]))
+        .finally(() => setHistoryLoading(false))
+    }
+  }, [historyOpen])
+
+  const handleExpandRun = async (run: RunEntry) => {
+    const key = `${run.jobId}/${run.fileName}`
+    if (loadingRuns[key]) return
+
+    if (expandedRuns[key]) {
+      // Collapse: remove from expanded state
+      setExpandedRuns(prev => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+      return
+    }
+
+    setLoadingRuns(prev => ({ ...prev, [key]: true }))
+    try {
+      const detail = await readCronRun(run.jobId, run.fileName)
+      setExpandedRuns(prev => ({ ...prev, [key]: detail.content }))
+    } catch {
+      setExpandedRuns(prev => ({ ...prev, [key]: '[Error loading content]' }))
+    } finally {
+      setLoadingRuns(prev => ({ ...prev, [key]: false }))
+    }
+  }
+
+  const formatSize = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes}B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
+    return `${(bytes / 1024 / 1024).toFixed(1)}MB`
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -101,7 +169,7 @@ export default function CronJobs() {
   }
 
   return (
-    <div className="p-8">
+    <div className="p-8 flex flex-col h-[calc(100vh-32px)]">
       {/* Header */}
       <div className="mb-10 flex items-center justify-between">
         <div>
@@ -109,6 +177,9 @@ export default function CronJobs() {
           <p className="mt-2 text-sm text-text-tertiary">管理 Agent 的定时执行任务</p>
         </div>
         <div className="flex items-center gap-3">
+          {employees.length > 0 && (
+            <RoleSelect employees={employees} value={selectedRole} onChange={setSelectedRole} showAll />
+          )}
           <button
             onClick={handleRefresh}
             disabled={refreshing}
@@ -136,26 +207,28 @@ export default function CronJobs() {
         </div>
       )}
 
-      {/* Empty State */}
-      {jobs.length === 0 ? (
-        <div className="rounded-2xl border border-border-subtle bg-bg-secondary px-4 py-16 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-bg-tertiary mx-auto mb-4">
-            <Clock size={32} className="text-text-tertiary" />
+      {/* Content Area */}
+      <div className="flex-1 bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] p-6 pb-[228px]">
+        {/* Empty State */}
+        {filteredJobs.length === 0 ? (
+          <div className="rounded-2xl border border-border-subtle bg-transparent px-4 py-16 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-bg-tertiary mx-auto mb-4">
+              <Clock size={32} className="text-text-tertiary" />
+            </div>
+            <p className="text-sm text-text-tertiary mb-4">暂无定时任务</p>
+            <button
+              onClick={() => setShowCreate(true)}
+              className="inline-flex items-center gap-2 rounded-xl gradient-primary px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-shadow hover:shadow-lg hover:shadow-primary/25 transition-all"
+            >
+              <Plus size={16} />
+              创建第一个定时任务
+            </button>
           </div>
-          <p className="text-sm text-text-tertiary mb-4">暂无定时任务</p>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-2 rounded-xl gradient-primary px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-shadow hover:shadow-lg hover:shadow-primary/25 transition-all"
-          >
-            <Plus size={16} />
-            创建第一个定时任务
-          </button>
-        </div>
-      ) : (
-        /* Jobs List - Card Layout */
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-          {jobs.map(job => (
-            <div key={job.id} className="rounded-2xl border border-border-subtle bg-bg-secondary p-6 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/10 transition-all">
+        ) : (
+          /* Jobs List - Card Layout */
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+            {filteredJobs.map(job => (
+            <div key={job.id} className="rounded-2xl border border-border-subtle bg-bg-secondary p-6 shadow-[0_4px_16px_rgba(20,10,5,0.08)] hover:border-primary/30 hover:shadow-[0_8px_32px_rgba(249,115,22,0.15)] transition-all">
               {/* Header */}
               <div className="flex items-start justify-between mb-4">
                 <div className="flex items-center gap-3">
@@ -207,29 +280,24 @@ export default function CronJobs() {
               {/* Actions */}
               <div className="flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
                 <button
+                  onClick={() => setEditTarget(job)}
+                  className="flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-all"
+                >
+                  <Pencil size={14} /> 编辑
+                </button>
+                <button
                   onClick={() => handleToggle(job)}
                   disabled={togglingId === job.id}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium transition-all ${
+                  className={`flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium transition-all disabled:opacity-50 ${
                     job.enabled
                       ? 'bg-warning-bg text-warning hover:bg-warning/20'
                       : 'bg-success-bg text-success hover:bg-success/20'
-                  } disabled:opacity-50`}
+                  }`}
                 >
                   {togglingId === job.id ? (
                     <Loader2 size={14} className="animate-spin" />
                   ) : job.enabled ? (
                     <><Pause size={14} /> 暂停</>
-                  ) : (
-                    <><Play size={14} /> 启用</>
-                  )}
-                </button>
-                <button
-                  onClick={() => handleRun(job)}
-                  disabled={runningId === job.id || !job.enabled}
-                  className="flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-all disabled:opacity-50"
-                >
-                  {runningId === job.id ? (
-                    <Loader2 size={14} className="animate-spin" />
                   ) : (
                     <><Play size={14} /> 执行</>
                   )}
@@ -243,12 +311,81 @@ export default function CronJobs() {
               </div>
             </div>
           ))}
+          </div>
+        )}
+      </div>
+
+      {/* Footer - Collapse Panel */}
+      <div className={`flex-none mt-6 rounded-2xl border border-border-subtle bg-bg-secondary overflow-hidden transition-all duration-300 ${historyOpen ? 'h-[calc(100vh-32px)]' : 'h-16'}`}>
+        <div className="flex items-center justify-between px-6 py-4">
+          <span className="text-base font-bold text-text-primary">运行历史</span>
+          <button
+            onClick={() => setHistoryOpen(!historyOpen)}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold text-primary bg-[#FFF1E9] hover:opacity-80 transition-all"
+          >
+            <span>{historyOpen ? '收起' : '展开'}</span>
+            {historyOpen ? (
+              <ChevronUp size={16} className="text-primary" />
+            ) : (
+              <ChevronDown size={16} className="text-primary" />
+            )}
+          </button>
         </div>
-      )}
+        {historyOpen && (
+          <div className="px-6 py-4 border-t border-border-subtle overflow-y-auto" style={{ maxHeight: 'calc(100vh - 200px)' }}>
+            {historyLoading ? (
+              <div className="flex items-center justify-center py-10">
+                <Loader2 size={24} className="animate-spin text-primary" />
+              </div>
+            ) : runHistory.length === 0 ? (
+              <p className="text-sm text-text-tertiary text-center">暂无运行记录</p>
+            ) : (
+              <div className="space-y-3">
+                {runHistory.map(run => {
+                  const key = `${run.jobId}/${run.fileName}`
+                  const isExpanded = !!expandedRuns[key]
+                  const isLoading = loadingRuns[key]
+                  return (
+                    <div key={key} className="rounded-xl border border-border-subtle overflow-hidden">
+                      <button
+                        onClick={() => handleExpandRun(run)}
+                        className="w-full flex items-center justify-between px-4 py-3 hover:bg-bg-tertiary transition-all text-left"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-text-primary truncate">{run.jobId}</div>
+                          <div className="text-xs text-text-tertiary mt-0.5">{run.runTime}</div>
+                        </div>
+                        <div className="flex items-center gap-2 ml-4">
+                          <span className="text-xs text-text-tertiary">{formatSize(run.size)}</span>
+                          {isLoading ? (
+                            <Loader2 size={14} className="animate-spin text-primary" />
+                          ) : (
+                            <ChevronDown size={14} className={`text-text-tertiary transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                          )}
+                        </div>
+                      </button>
+                      {isExpanded && (
+                        <div className="px-4 py-3 border-t border-border-subtle bg-bg-tertiary">
+                          <MarkdownContent content={expandedRuns[key]} />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Create modal */}
       {showCreate && (
         <CreateCronModal onCreated={handleCreated} onClose={() => setShowCreate(false)} />
+      )}
+
+      {/* Edit modal */}
+      {editTarget && (
+        <EditCronModal job={editTarget} onEdited={handleEdited} onClose={() => setEditTarget(null)} />
       )}
 
       {/* Delete confirmation */}
@@ -364,7 +501,10 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
             </div>
           )}
 
-          <RoleSelect employees={employees} value={selectedRole} onChange={setSelectedRole} />
+          <div className="relative">
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">执行角色 <span className="text-red-500">*</span></label>
+            <RoleSelect employees={employees} value={selectedRole} onChange={setSelectedRole} />
+          </div>
 
           <div>
             <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 *</label>
@@ -506,9 +646,249 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
   )
 }
 
+// --- Edit Modal ---
+
+function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (job: CronJob) => void; onClose: () => void }) {
+  const [name, setName] = useState(job.name || '')
+  const [message, setMessage] = useState('')
+  const [scheduleType, setScheduleType] = useState<ScheduleType>(job.schedule_expr ? 'cron' : 'every')
+  const [everySeconds, setEverySeconds] = useState(job.schedule_every_ms ? String(job.schedule_every_ms / 1000) : '3600')
+  const [cronExpr, setCronExpr] = useState(job.schedule_expr || '')
+  const [atIso, setAtIso] = useState('')
+  const [deliver, setDeliver] = useState(!!job.deliver)
+  const [channel, setChannel] = useState(job.channel || '')
+  const [to, setTo] = useState(job.to || '')
+  const [selectedRole, setSelectedRole] = useState(job.profile || '')
+  const [employees, setEmployees] = useState<AIEmployee[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    listEmployees().then(data => {
+      setEmployees(data.employees.filter(emp => emp.status === 'published'))
+    }).catch(() => {})
+    // Fetch full job details to get message
+    getCronJob(job.id).then(fullJob => {
+      setName(fullJob.name || job.name || '')
+      setMessage(fullJob.message || job.message || '')
+      setScheduleType(fullJob.schedule_expr ? 'cron' : fullJob.schedule_every_ms ? 'every' : 'every')
+      setEverySeconds(fullJob.schedule_every_ms ? String(fullJob.schedule_every_ms / 1000) : '3600')
+      setCronExpr(fullJob.schedule_expr || '')
+      setDeliver(!!fullJob.deliver)
+      setChannel(fullJob.channel || '')
+      setTo(fullJob.to || '')
+      setSelectedRole(fullJob.profile || job.profile || '')
+    }).catch(() => {
+      setMessage(job.message || '')
+    })
+  }, [])
+
+  const handleSubmit = async () => {
+    if (!name.trim()) { setError('请输入任务名称'); return }
+    if (!message.trim()) { setError('请输入任务消息'); return }
+
+    setSaving(true)
+    setError('')
+    try {
+      const params: Parameters<typeof updateCronJob>[1] = { name: name.trim(), message: message.trim() }
+
+      if (scheduleType === 'every') {
+        const secs = parseInt(everySeconds, 10)
+        if (!secs || secs < 1) { setError('间隔秒数必须大于 0'); setSaving(false); return }
+        params.every_seconds = secs
+      } else if (scheduleType === 'cron') {
+        if (!cronExpr.trim()) { setError('请输入 Cron 表达式'); setSaving(false); return }
+        params.cron_expr = cronExpr.trim()
+      } else {
+        if (!atIso.trim()) { setError('请选择执行时间'); setSaving(false); return }
+        params.at_iso = new Date(atIso).toISOString()
+      }
+
+      if (deliver) {
+        params.deliver = true
+        if (channel.trim()) params.channel = channel.trim()
+        if (to.trim()) params.to = to.trim()
+      }
+
+      if (selectedRole) params.profile = selectedRole
+
+      const updated = await updateCronJob(job.id, params)
+      onEdited(updated)
+    } catch (err: any) {
+      setError(err?.message || '更新失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+      <div className="rounded-2xl bg-bg-secondary border border-border-medium max-w-lg w-full mx-4 shadow-2xl max-h-[85vh] flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border-subtle shrink-0">
+          <h3 className="text-base font-semibold text-text-primary">编辑定时任务</h3>
+          <button onClick={onClose} className="rounded-xl p-2 text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary transition-colors">
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+          {error && (
+            <div className="rounded-xl bg-error-bg p-3 text-sm text-error flex items-center gap-2 border border-error/20">
+              <AlertCircle size={14} />
+              {error}
+            </div>
+          )}
+
+          <div className="relative">
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">执行角色 <span className="text-red-500">*</span></label>
+            <RoleSelect employees={employees} value={selectedRole} onChange={setSelectedRole} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 *</label>
+            <input
+              type="text"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="例：每日报告"
+              className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务消息 *</label>
+            <textarea
+              value={message}
+              onChange={e => setMessage(e.target.value)}
+              rows={3}
+              placeholder="Agent 将收到的消息内容..."
+              className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-text-tertiary mb-2">调度方式</label>
+            <div className="flex gap-2">
+              {([['every', '固定间隔'], ['cron', 'Cron 表达式'], ['once', '单次执行']] as const).map(([type, label]) => (
+                <button
+                  key={type}
+                  onClick={() => setScheduleType(type as ScheduleType)}
+                  className={`rounded-xl px-4 py-2 text-sm font-medium transition-all ${
+                    scheduleType === type
+                      ? 'gradient-primary text-white shadow-md'
+                      : 'bg-bg-tertiary text-text-secondary hover:text-text-primary border border-border-subtle'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {scheduleType === 'every' && (
+            <div>
+              <label className="block text-xs font-medium text-text-tertiary mb-1.5">间隔（秒）</label>
+              <input
+                type="number"
+                value={everySeconds}
+                onChange={e => setEverySeconds(e.target.value)}
+                min={1}
+                placeholder="3600"
+                className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
+              />
+              <p className="mt-1 text-xs text-text-tertiary">{formatEveryMs(parseInt(everySeconds, 10) * 1000 || null)}</p>
+            </div>
+          )}
+
+          {scheduleType === 'cron' && (
+            <div>
+              <label className="block text-xs font-medium text-text-tertiary mb-1.5">Cron 表达式</label>
+              <input
+                type="text"
+                value={cronExpr}
+                onChange={e => setCronExpr(e.target.value)}
+                placeholder="0 9 * * *"
+                className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary font-mono outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
+              />
+              <p className="mt-1 text-xs text-text-tertiary">格式：分 时 日 月 周（例：0 9 * * * 表示每天 9:00）</p>
+            </div>
+          )}
+
+          {scheduleType === 'once' && (
+            <div>
+              <label className="block text-xs font-medium text-text-tertiary mb-1.5">执行时间</label>
+              <input
+                type="datetime-local"
+                value={atIso}
+                onChange={e => setAtIso(e.target.value)}
+                className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+          )}
+
+          <div className="border-t border-border-subtle pt-4">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deliver}
+                onChange={e => setDeliver(e.target.checked)}
+                className="rounded border-border-subtle text-primary focus:ring-primary/20"
+              />
+              <span className="text-sm text-text-secondary">发送到渠道</span>
+            </label>
+            <p className="mt-1 text-xs text-text-tertiary">勾选后，Agent 的回复将发送到指定渠道</p>
+          </div>
+
+          {deliver && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-text-tertiary mb-1.5">渠道</label>
+                <input
+                  type="text"
+                  value={channel}
+                  onChange={e => setChannel(e.target.value)}
+                  placeholder="telegram, discord..."
+                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-text-tertiary mb-1.5">发送目标</label>
+                <input
+                  type="text"
+                  value={to}
+                  onChange={e => setTo(e.target.value)}
+                  placeholder="用户 ID 或群组 ID"
+                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex justify-end gap-3 px-6 py-4 border-t border-border-subtle shrink-0">
+          <button onClick={onClose} className="rounded-xl bg-bg-tertiary px-5 py-2.5 text-sm font-medium text-text-secondary hover:text-text-primary transition-all">
+            取消
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={saving}
+            className="flex items-center gap-2 rounded-xl gradient-primary px-5 py-2.5 text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50"
+          >
+            {saving && <Loader2 size={14} className="animate-spin" />}
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // --- Role Select ---
 
-function RoleSelect({ employees, value, onChange }: { employees: AIEmployee[]; value: string; onChange: (id: string) => void }) {
+function RoleSelect({ employees, value, onChange, showAll }: { employees: AIEmployee[]; value: string; onChange: (id: string) => void; showAll?: boolean }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -537,20 +917,19 @@ function RoleSelect({ employees, value, onChange }: { employees: AIEmployee[]; v
 
   return (
     <div ref={containerRef} className="relative">
-      <label className="block text-xs font-medium text-text-tertiary mb-1.5">执行角色 <span className="text-red-500">*</span></label>
       <button
         type="button"
         onClick={() => { setOpen(!open); if (!open) setSearch('') }}
-        className="w-full flex items-center justify-between rounded-xl bg-bg-tertiary border border-border-subtle px-3.5 py-2.5 text-sm text-left outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+        className="w-full flex items-center gap-2 rounded-xl bg-bg-secondary border border-border-subtle px-3.5 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 shadow-md hover:shadow-lg hover:shadow-primary/10 transition-all"
       >
-        <span className={selectedEmp ? 'text-text-primary' : 'text-text-tertiary'}>
-          {selectedEmp ? selectedEmp.name : '选择角色'}
+        <span className={`flex-1 text-left ${selectedEmp ? 'text-text-primary' : 'text-text-tertiary'}`}>
+          {showAll && value === '' ? '全部角色' : (selectedEmp ? selectedEmp.name : '选择角色')}
         </span>
         <ChevronDown size={16} className={`text-text-tertiary transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
-        <div className="absolute z-50 mt-1 w-full rounded-xl bg-bg-secondary border border-border-medium shadow-xl max-h-60 overflow-hidden">
+        <div className="absolute z-50 mt-2 left-0 right-0 w-full rounded-xl bg-bg-secondary border border-border-medium shadow-xl max-h-60 overflow-hidden">
           <div className="p-2 border-b border-border-subtle">
             <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-bg-tertiary">
               <Search size={14} className="text-text-tertiary flex-shrink-0" />
