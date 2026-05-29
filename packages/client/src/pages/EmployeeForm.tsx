@@ -42,6 +42,7 @@ import {
   fetchJSON,
   getAccessToken,
   listModels,
+  startGateway,
 } from '../lib/api'
 
 interface ModelChoice {
@@ -137,6 +138,7 @@ export default function EmployeeForm() {
   const [availableModels, setAvailableModels] = useState<ModelChoice[]>([])
   const [channelDefinitions, setChannelDefinitions] = useState<Record<string, ChannelDefinition>>({})
   const [channelConfigs, setChannelConfigs] = useState<Record<string, ChannelConfig>>({})
+  const [avatarFile, setAvatarFile] = useState<File | null>(null)
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -268,7 +270,7 @@ export default function EmployeeForm() {
           getEmployeeChannelDefinitions(id).catch(() => ({ channels: {} })),
           getEmployeeChannels(id).catch(() => ({ channels: [] })),
           getEmployeeModelConfig(id).catch(() => ({ provider_name: '', model_id: '', token_budget: null })),
-          fetchJSON<{ files: KnowledgeFile[] }>(`/api/hermes/profiles/${encodeURIComponent(id)}/knowledge`).catch(() => ({ files: [] })),
+          fetchJSON<{ files: KnowledgeFile[] }>(`/api/employee/profiles/${encodeURIComponent(id)}/knowledge`).catch(() => ({ files: [] })),
           modelsPromise,
         ])
 
@@ -447,7 +449,7 @@ export default function EmployeeForm() {
       const headers: Record<string, string> = {}
       if (token) headers['Authorization'] = `Bearer ${token}`
 
-      const res = await fetch(`/api/hermes/profiles/${encodeURIComponent(id)}/knowledge`, {
+      const res = await fetch(`/api/employee/profiles/${encodeURIComponent(id)}/knowledge`, {
         method: 'POST',
         headers,
         body: formData,
@@ -460,7 +462,7 @@ export default function EmployeeForm() {
 
       // Refresh file list
       const knowledgeData = await fetchJSON<{ files: KnowledgeFile[] }>(
-        `/api/hermes/profiles/${encodeURIComponent(id)}/knowledge`
+        `/api/employee/profiles/${encodeURIComponent(id)}/knowledge`
       )
       setKnowledgeFiles(knowledgeData.files || [])
     } catch (err) {
@@ -476,40 +478,42 @@ export default function EmployeeForm() {
     const file = e.target.files?.[0]
     if (!file) return
 
-    setUploadingAvatar(true)
-    try {
-      const formData = new FormData()
-      formData.append('file', file)
+    // 本地预览，无需 API
+    const localPreviewUrl = URL.createObjectURL(file)
+    setFormData(prev => ({ ...prev, avatar: localPreviewUrl }))
 
-      const token = getAccessToken()
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-
-      const res = await fetch(`/api/hermes/employees/${encodeURIComponent(id)}/avatar`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      })
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: res.statusText }))
-        throw new Error(err.detail || 'Upload failed')
+    if (isEditMode && id) {
+      // 编辑模式：调用 API 上传
+      setUploadingAvatar(true)
+      try {
+        const formData = new FormData()
+        formData.append('file', file)
+        const token = getAccessToken()
+        const headers: Record<string, string> = {}
+        if (token) headers['Authorization'] = `Bearer ${token}`
+        const res = await fetch(`/api/employee/employees/${encodeURIComponent(id)}/avatar`, {
+          method: 'POST',
+          headers,
+          body: formData,
+        })
+        if (!res.ok) throw new Error('Upload failed')
+        URL.revokeObjectURL(localPreviewUrl)
+        const result = await res.json()
+        const avatarUrl = result.avatar
+          ? `/api/employee/employees/${encodeURIComponent(id)}/avatar?t=${Date.now()}${token ? `&token=${token}` : ''}`
+          : formData.avatar
+        setFormData(prev => ({ ...prev, avatar: avatarUrl }))
+        showToast({ message: '头像上传成功！', type: 'success' })
+      } catch (err) {
+        showToast({ message: '上传失败：' + (err as Error).message, type: 'error' })
+      } finally {
+        setUploadingAvatar(false)
       }
-
-      const result = await res.json()
-      // Build the avatar URL from the response with auth token
-      const avatarUrl = result.avatar
-        ? `/api/hermes/employees/${encodeURIComponent(id)}/avatar${token ? `?token=${token}` : ''}`
-        : prev.avatar
-      setFormData(prev => ({ ...prev, avatar: avatarUrl }))
-      showToast({ message: '头像上传成功！', type: 'success' })
-    } catch (err) {
-      console.error('Failed to upload avatar:', err)
-      showToast({ message: '上传失败：' + (err as Error).message, type: 'error' })
-    } finally {
-      setUploadingAvatar(false)
-      e.target.value = ''
+    } else {
+      // 创建模式：保存文件引用，提交时上传
+      setAvatarFile(file)
     }
+    e.target.value = ''
   }
 
   const handleDeleteKnowledge = async (fileId: string) => {
@@ -518,7 +522,7 @@ export default function EmployeeForm() {
     setDeletingKnowledge(true)
     try {
       await fetchJSON(
-        `/api/hermes/profiles/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(fileId)}`,
+        `/api/employee/profiles/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(fileId)}`,
         {
           method: 'DELETE',
         }
@@ -662,6 +666,28 @@ export default function EmployeeForm() {
         const result = await createEmployee(data)
         employeeId = result.id
 
+        // 创建模式下如果选了头像文件，上传到新员工
+        if (avatarFile) {
+          try {
+            const uploadFormData = new FormData()
+            uploadFormData.append('file', avatarFile)
+            const token = localStorage.getItem('openclaw_access_token')
+            const uploadRes = await fetch(`/api/employee/employees/${encodeURIComponent(employeeId)}/avatar`, {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${token}` },
+              body: uploadFormData,
+            })
+            if (uploadRes.ok) {
+              const uploadResult = await uploadRes.json()
+              if (uploadResult.avatar) {
+                await updateEmployee(employeeId, { avatar: uploadResult.avatar })
+              }
+            }
+          } catch (err) {
+            console.error('Failed to upload avatar:', err)
+          }
+        }
+
         const token = localStorage.getItem('openclaw_access_token')
         const headers = {
           'Content-Type': 'application/json',
@@ -717,6 +743,14 @@ export default function EmployeeForm() {
             console.error('Failed to set model config:', err)
             errors.push('模型配置失败')
           }
+        }
+
+        // Start gateway for the new employee
+        try {
+          await startGateway(employeeId)
+        } catch (err: any) {
+          console.error('Failed to start gateway:', err)
+          errors.push('网关启动失败')
         }
 
         if (errors.length > 0) {

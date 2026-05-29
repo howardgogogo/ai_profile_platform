@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Cpu, Plus, Edit, Trash2, Loader2, AlertCircle, CheckCircle, X, Server, Globe, Terminal } from 'lucide-react'
+import { Cpu, Plus, Edit, Trash2, Loader2, AlertCircle, CheckCircle, X, Server, Globe, Terminal, Activity, Wrench, Users, Zap } from 'lucide-react'
 
 interface MCPServer {
   id: string
@@ -34,6 +34,24 @@ export default function MCPServers() {
   const [availableEmployees, setAvailableEmployees] = useState<Array<{ id: string; name: string }>>([])
   const [loadingBindings, setLoadingBindings] = useState(false)
 
+  // Connection test state
+  const [testingServer, setTestingServer] = useState<string | null>(null)
+  const [testResult, setTestResult] = useState<Record<string, { ok: boolean; message: string }>>({})
+
+  // Server usage stats
+  const [showUsageModal, setShowUsageModal] = useState(false)
+  const [usageServer, setUsageServer] = useState<MCPServer | null>(null)
+  const [usageEmployees, setUsageEmployees] = useState<Array<{ name: string; alias?: string }>>([])
+  const [loadingUsage, setLoadingUsage] = useState(false)
+
+  // MCP Test state
+  const [showTestModal, setShowTestModal] = useState(false)
+  const [testMessage, setTestMessage] = useState('')
+  const [testResponse, setTestResponse] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [testEmployee, setTestEmployee] = useState('')
+  const [testServerName, setTestServerName] = useState('')
+
   const fetchServers = useCallback(async (showLoader = false) => {
     if (showLoader) setLoading(true)
     setError('')
@@ -62,6 +80,49 @@ export default function MCPServers() {
   const handleRefresh = () => {
     setRefreshing(true)
     fetchServers()
+  }
+
+  const handleTestConnection = async (server: MCPServer) => {
+    setTestingServer(server.id)
+    setTestResult(prev => ({ ...prev, [server.id]: { ok: false, message: '测试中...' } }))
+
+    try {
+      const token = localStorage.getItem('hermes_access_token')
+      const res = await fetch(`/api/mcp/servers/${encodeURIComponent(server.id)}/test`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+      })
+      const data = await res.json()
+      setTestResult(prev => ({ ...prev, [server.id]: { ok: res.ok && data.ok, message: data.message || (res.ok ? '连接成功' : '连接失败') } }))
+    } catch (err: any) {
+      setTestResult(prev => ({ ...prev, [server.id]: { ok: false, message: err.message || '测试失败' } }))
+    } finally {
+      setTestingServer(null)
+    }
+  }
+
+  const openUsageModal = async (server: MCPServer) => {
+    setUsageServer(server)
+    setShowUsageModal(true)
+    setLoadingUsage(true)
+
+    try {
+      const token = localStorage.getItem('hermes_access_token')
+      const res = await fetch('/api/employee/employees', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      })
+      if (res.ok) {
+        const data = await res.json()
+        const boundEmployees = (data.employees || []).filter((emp: any) =>
+          (emp.mcp_services || []).some((s: any) => s.name === server.name)
+        )
+        setUsageEmployees(boundEmployees)
+      }
+    } catch (err) {
+      console.error('Failed to load usage:', err)
+    } finally {
+      setLoadingUsage(false)
+    }
   }
 
   const openCreateModal = () => {
@@ -162,7 +223,7 @@ export default function MCPServers() {
       const token = localStorage.getItem('hermes_access_token')
 
       // Fetch all employees with their MCP services
-      const employeesRes = await fetch('/api/hermes/employees', {
+      const employeesRes = await fetch('/api/employee/employees', {
         headers: { 'Authorization': `Bearer ${token}` },
       })
       if (employeesRes.ok) {
@@ -342,6 +403,13 @@ export default function MCPServers() {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-2 mt-5 pt-5 border-t border-border-subtle">
+                <button
+                  onClick={() => openUsageModal(server)}
+                  className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium bg-bg-tertiary text-text-secondary hover:bg-primary/10 hover:text-primary transition-all"
+                >
+                  <Users size={14} />
+                  使用统计
+                </button>
                 <button
                   onClick={() => openBindingsModal(server)}
                   className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium bg-bg-tertiary text-text-secondary hover:bg-primary/10 hover:text-primary transition-all"

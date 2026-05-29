@@ -105,8 +105,8 @@ export default function SystemSettings() {
   const loadLogFiles = async () => {
     try {
       const [filesData, empData] = await Promise.all([
-        fetchJSON<{ files: { name: string; size: string; modified: string }[] }>('/api/hermes/logs'),
-        fetchJSON<{ employees: any[] }>('/api/hermes/employees').catch(() => ({ employees: [] })),
+        fetchJSON<{ files: { name: string; size: string; modified: string }[] }>('/api/employee/logs'),
+        fetchJSON<{ employees: any[] }>('/api/employee/employees').catch(() => ({ employees: [] })),
       ])
       setLogFiles(filesData.files || [])
       if (filesData.files?.length > 0 && !selectedLog) {
@@ -124,7 +124,7 @@ export default function SystemSettings() {
     try {
       const params = new URLSearchParams({ lines: pageSize, level: logLevel })
       if (selectedEmployee) params.set('session', selectedEmployee)
-      const data = await fetchJSON<{ entries: any[] }>(`/api/hermes/logs/${selectedLog}?${params}`)
+      const data = await fetchJSON<{ entries: any[] }>(`/api/employee/logs/${selectedLog}?${params}`)
       setLogEntries(data.entries || [])
     } catch (err) {
       console.error('Failed to load log entries:', err)
@@ -154,9 +154,10 @@ export default function SystemSettings() {
     setLoading(true)
     setError('')
     try {
-      const [statusData, configData] = await Promise.all([
+      const [statusData, configData, sensitiveData] = await Promise.all([
         getStatus().catch(() => null),
-        fetchJSON<{ config: GatewayConfig }>('/api/openclaw/settings/config').catch(() => ({ config: null })),
+        fetchJSON<{ config: GatewayConfig }>('/api/employee/config?section=gateway').catch(() => ({ config: null })),
+        fetchJSON<{ sensitive?: { enabled?: boolean } }>('/api/employee/config?section=sensitive').catch(() => ({})),
       ])
       setStatus(statusData)
       if (configData.config) {
@@ -167,6 +168,9 @@ export default function SystemSettings() {
         setAllowedOrigins(
           (cfg.gateway?.controlUi?.allowedOrigins || []).join('\n')
         )
+      }
+      if (sensitiveData?.sensitive?.enabled !== undefined) {
+        setSensitiveEnabled(sensitiveData.sensitive.enabled)
       }
     } catch (err: any) {
       setError(err?.message || '加载失败')
@@ -199,10 +203,18 @@ export default function SystemSettings() {
         },
       }
 
-      await fetchJSON('/api/openclaw/settings/config', {
-        method: 'PUT',
-        body: JSON.stringify(updates),
-      })
+      await Promise.all([
+        fetchJSON('/api/employee/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ section: 'sensitive', values: { enabled: sensitiveEnabled } }),
+        }),
+        fetchJSON('/api/employee/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ section: 'gateway', values: updates.gateway }),
+        }),
+      ])
       flash('设置已保存，请点击「重启网关」使配置生效')
     } catch (err: any) {
       setError(err?.message || '保存失败')
@@ -299,32 +311,31 @@ export default function SystemSettings() {
         ))}
       </div>
 
-      {/* Messages */}
-      {error && (
-        <div className="mb-4 rounded-xl bg-error-bg p-3 text-sm text-error flex items-center gap-2 border border-error/20">
-          <AlertCircle size={16} />
-          <span className="flex-1">{error}</span>
-          <button onClick={() => setError('')} className="text-error hover:text-error/80"><X size={14} /></button>
-        </div>
-      )}
-      {configError && (
-        <div className="mb-4 rounded-xl bg-error-bg p-4 border border-error/20">
-          <div className="flex items-center gap-2 mb-2 font-medium">
-            <AlertCircle size={16} className="text-error" />
-            <span className="text-error">配置检查未通过，请修正后再重启网关</span>
-            <button onClick={() => setConfigError('')} className="text-error hover:text-error/80 ml-auto"><X size={14} /></button>
+      {/* Messages - floating at top center of page */}
+      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-80">
+        {error && (
+          <div className="rounded-xl bg-error-bg px-4 py-3 text-sm text-error flex items-center gap-2 border border-error/20 shadow-lg">
+            <AlertCircle size={16} />
+            <span className="flex-1">{error}</span>
+            <button onClick={() => setError('')} className="text-error hover:text-error/80"><X size={14} /></button>
           </div>
-          <pre className="text-xs font-mono whitespace-pre-wrap text-error/80 bg-error-bg/50 rounded-xl p-3 mt-2">
-            {configError}
-          </pre>
-        </div>
-      )}
-      {successMsg && (
-        <div className="mb-4 rounded-xl bg-success-bg p-3 text-sm text-success flex items-center gap-2 border border-success/20">
-          <CheckCircle size={16} />
-          {successMsg}
-        </div>
-      )}
+        )}
+        {configError && (
+          <div className="rounded-xl bg-error-bg px-4 py-3 text-sm text-error border border-error/20 shadow-lg">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertCircle size={16} />
+              <span>配置检查未通过，请修正后再重启网关</span>
+              <button onClick={() => setConfigError('')} className="text-error hover:text-error/80 ml-4"><X size={14} /></button>
+            </div>
+          </div>
+        )}
+        {successMsg && (
+          <div className="rounded-xl bg-success-bg px-4 py-3 text-sm text-success flex items-center gap-2 border border-success/20 shadow-lg">
+            <CheckCircle size={16} />
+            {successMsg}
+          </div>
+        )}
+      </div>
 
       {/* Sensitive Words Tab Content */}
       {activeTab === 'sensitive' && (
@@ -829,25 +840,6 @@ export default function SystemSettings() {
               )}
             </div>
           </div>
-        </div>
-      )}
-
-      {configError && (
-        <div className="mb-4 rounded-xl bg-error-bg p-4 border border-error/20">
-          <div className="flex items-center gap-2 mb-2 font-medium">
-            <AlertCircle size={16} className="text-error" />
-            <span className="text-error">配置检查未通过，请修正后再重启网关</span>
-            <button onClick={() => setConfigError('')} className="text-error hover:text-error/80 ml-auto"><X size={14} /></button>
-          </div>
-          <pre className="text-xs font-mono whitespace-pre-wrap text-error/80 bg-error-bg/50 rounded-xl p-3 mt-2">
-            {configError}
-          </pre>
-        </div>
-      )}
-      {successMsg && (
-        <div className="mb-4 rounded-xl bg-success-bg p-3 text-sm text-success flex items-center gap-2 border border-success/20">
-          <CheckCircle size={16} />
-          {successMsg}
         </div>
       )}
 

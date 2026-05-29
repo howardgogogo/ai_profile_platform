@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Plus,
@@ -213,10 +213,23 @@ export default function Chat() {
   const [messages, setMessages] = useState<SessionDetail['messages']>([])
   const [chatLoading, setChatLoading] = useState(false)
   const [input, setInput] = useState('')
+  const [inputVersion, setInputVersion] = useState(0) // 用于触发input更新
   const [sending, setSending] = useState(false)
+  const inputUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [error, setError] = useState('')
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
-  const [displayedText, setDisplayedText] = useState('')
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value
+    // 立即更新本地状态，保持输入响应
+    setInput(value)
+    // 防抖处理，避免频繁触发重渲染
+    if (inputUpdateTimerRef.current) {
+      clearTimeout(inputUpdateTimerRef.current)
+    }
+    inputUpdateTimerRef.current = setTimeout(() => {
+      setInputVersion(v => v + 1)
+    }, 150)
+  }
   const [transientToolName, setTransientToolName] = useState('')
   const [workingSessions, setWorkingSessions] = useState<Set<string>>(new Set())
   const rawStreamTextRef = useRef('')
@@ -520,7 +533,7 @@ export default function Chat() {
       params.append('limit', '20')
       params.append('offset', String(offset))
 
-      const data = await fetchJSON<ConversationsResult>(`/api/hermes/sessions/conversations?${params}`)
+      const data = await fetchJSON<ConversationsResult>(`/api/employee/sessions/conversations?${params}`)
       // Ignore stale responses from outdated requests
       if (requestId !== historyRequestIdRef.current) {
         return
@@ -563,7 +576,7 @@ export default function Chat() {
       })
       if (employeeFilter) params.append('employee_id', employeeFilter)
       const data = await fetchJSON<{ results: ConversationItem[] }>(
-        `/api/hermes/sessions/search?${params}`,
+        `/api/employee/sessions/search?${params}`,
         { method: 'GET' }
       )
       if (searchRequestId !== historyRequestIdRef.current) return
@@ -619,6 +632,10 @@ export default function Chat() {
     setActiveSessionKey(key)
     setChatLoading(true)
     setError('')
+    // Revoke blob URLs before clearing pendingFiles to prevent ERR_FILE_NOT_FOUND
+    pendingFiles.forEach(pf => {
+      if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl)
+    })
     setPendingFiles([])
 
     // Check if this is an AI employee session (format: "agent:{employeeId}:session-{timestamp}")
@@ -1475,70 +1492,7 @@ export default function Chat() {
                 </div>
               ) : (
                 <div className="space-y-4 max-w-3xl mx-auto">
-                  {messages.map((msg, i) => {
-                    // Get employee info for avatar
-                    const employeeId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : null
-                    const emp = employeeId ? employeeAvatarMap[employeeId] : null
-
-                    return (
-                    <div
-                      key={i}
-                      className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`}
-                    >
-                      {msg.role !== 'user' && (
-                        emp?.avatar ? (
-                          <img
-                            src={emp.avatar}
-                            alt={emp.name}
-                            className="h-8 w-8 rounded-full object-cover shrink-0"
-                          />
-                        ) : (
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                            {emp?.emoji || <Bot size={16} />}
-                          </div>
-                        )
-                      )}
-                      <div className="flex flex-col items-start max-w-[75%]">
-                        <div
-                          className={`rounded-2xl px-4 py-3 w-full ${
-                            msg.role === 'user'
-                              ? 'gradient-primary text-white shadow-lg shadow-primary-shadow'
-                              : 'bg-glass backdrop-blur-sm border border-border-highlight text-text-primary'
-                          }`}
-                        >
-                          {msg.role === 'user' ? (
-                            <div className="text-sm whitespace-pre-wrap break-words">{msg.content}</div>
-                          ) : (
-                            <MarkdownContent content={msg.content} />
-                          )}
-                          {msg.timestamp && (
-                            <div className={`text-[10px] mt-1 ${
-                              msg.role === 'user' ? 'text-white/60' : 'text-text-tertiary'
-                            }`}>
-                              {formatTime(msg.timestamp)}
-                            </div>
-                          )}
-                        </div>
-                        {msg.role !== 'user' && (
-                          <button
-                            onClick={() => {
-                              navigator.clipboard.writeText(msg.content)
-                              setCopiedIdx(i)
-                              setTimeout(() => setCopiedIdx(null), 2000)
-                            }}
-                            className="flex items-center gap-1 mt-1 px-2 py-0.5 text-[11px] text-text-tertiary hover:text-text-primary rounded transition-colors"
-                          >
-                            {copiedIdx === i ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制</>}
-                          </button>
-                        )}
-                      </div>
-                      {msg.role === 'user' && (
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                          <User size={16} />
-                        </div>
-                      )}
-                    </div>
-                  )})}
+                  {messageElements}
                   {sending && (
                     <div className="flex gap-3">
                       {(() => {
@@ -1714,7 +1668,7 @@ export default function Chat() {
                   <textarea
                     ref={inputRef}
                     value={input}
-                    onChange={e => setInput(e.target.value)}
+                    onChange={handleInputChange}
                     onKeyDown={handleKeyDown}
                     onPaste={handlePaste}
                     placeholder={pendingFiles.length > 0 ? '添加说明（可选）...' : '输入消息，可粘贴图片，输入 / 可选命令...'}

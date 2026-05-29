@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Edit, Loader2, Play, Pause, Trash2, Bot } from 'lucide-react'
-import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, updateEmployee, connectChatSocket, startGateway } from '../lib/api'
+import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, deleteProfile, updateEmployee } from '../lib/api'
 import type { EmployeeContainerInfo } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
 import { useToast } from '../components/ToastProvider'
@@ -15,7 +15,6 @@ interface AIEmployee {
   bio: string
   status: string
   is_core: boolean
-  gateway?: string
 }
 
 interface EmployeeWithContainer extends AIEmployee {
@@ -68,23 +67,6 @@ export default function EmployeeList() {
     fetchEmployees()
   }, [])
 
-  // Real-time gateway status updates via Socket.IO
-  useEffect(() => {
-    const socket = connectChatSocket()
-    if (!socket) return
-
-    const handler = (data: { profile: string; running: boolean; port?: number; host?: string }) => {
-      setEmployees(prev => prev.map(emp =>
-        emp.id === data.profile
-          ? { ...emp, gateway: data.running ? 'running' : 'stopped' }
-          : emp
-      ))
-    }
-
-    socket.on('gateway.status', handler)
-    return () => { socket.off('gateway.status', handler) }
-  }, [])
-
   const handleContainerAction = async (employeeId: string, action: 'start' | 'pause' | 'delete') => {
     setActionLoading(employeeId)
     try {
@@ -117,6 +99,7 @@ export default function EmployeeList() {
         console.warn('Failed to delete container:', e)
       }
       await deleteEmployee(employeeId)
+      await deleteProfile(employeeId)
       setEmployees(prev => prev.filter(emp => emp.id !== employeeId))
     } catch (err) {
       console.error('Failed to delete employee:', err)
@@ -171,18 +154,6 @@ export default function EmployeeList() {
     const nextStatus = getNextStatus(emp.status)
     setActionLoading(emp.id)
     try {
-      // If publishing (draft → published or stopped → published), check and start gateway if needed
-      if (nextStatus === 'published' && emp.gateway !== 'running') {
-        try {
-          await startGateway(emp.id)
-          setEmployees(prev => prev.map(e =>
-            e.id === emp.id ? { ...e, gateway: 'running' } : e
-          ))
-        } catch (err) {
-          console.warn('Failed to start gateway:', err)
-        }
-      }
-
       await updateEmployee(emp.id, { status: nextStatus })
       setEmployees(prev => prev.map(e =>
         e.id === emp.id ? { ...e, status: nextStatus } : e
@@ -252,15 +223,6 @@ export default function EmployeeList() {
             key={emp.id}
             className="group relative rounded-xl bg-bg-secondary/80 backdrop-blur-xl border border-border-subtle p-4 hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
           >
-            {/* Gateway status indicator - top right of card */}
-            {emp.gateway && (
-              <div
-                className={`absolute top-3 right-3 w-2.5 h-2.5 rounded-full border-2 border-bg-secondary ${
-                  emp.gateway === 'running' ? 'bg-green-500' : 'bg-red-500'
-                }`}
-                title={emp.gateway === 'running' ? '服务运行中' : '服务已停止'}
-              />
-            )}
             <div className="flex items-start gap-3 mb-3">
               {/* Avatar */}
               <div className="relative shrink-0">

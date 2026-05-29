@@ -59,7 +59,7 @@ export default function TerminalPage() {
     }
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const wsUrl = `${proto}://${window.location.host}/api/hermes/terminal?token=${encodeURIComponent(token)}`
+    const wsUrl = `${proto}://${window.location.host}/api/employee/terminal?token=${encodeURIComponent(token)}`
     const ws = new WebSocket(wsUrl)
     const sessionKey = getTerminalSessionKey(token)
     connectingRef.current = true
