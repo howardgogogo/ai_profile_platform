@@ -11,6 +11,8 @@ import {
   safeReadFile, extractDescription, listFilesRecursive, getHermesDir,
 } from '../../services/config-helpers'
 import { pinSkill } from '../../services/hermes/hermes-cli'
+import { getProfileDir } from '../../services/hermes/hermes-profile'
+import YAML from 'js-yaml'
 
 /** Read bundled manifest as a name→hash map from ~/.hermes/skills/.bundled_manifest */
 function readBundledManifest(manifestContent: string | null): Map<string, string> {
@@ -200,22 +202,145 @@ async function scanSkillsDir(skillsDir: string, bundledManifest: Map<string, str
 }
 
 export async function list(ctx: any) {
-  const skillsDir = join(getHermesDir(), 'skills')
+  const globalSkillsDir = join(getHermesDir(), 'skills')
+  const templateSkillsDir = join(getProfileDir('employee_template'), 'skills')
   try {
     const config = await readConfigYaml()
     const disabledList: string[] = config.skills?.disabled || []
 
-    // Read provenance sources
-    const bundledManifest = readBundledManifest(await safeReadFile(join(skillsDir, '.bundled_manifest')))
-    const hubNames = readHubInstalledNames(await safeReadFile(join(skillsDir, '.hub', 'lock.json')))
-    const usageStats = readUsageStats(await safeReadFile(join(skillsDir, '.usage.json')))
+    // Read provenance sources from global directory
+    const bundledManifest = readBundledManifest(await safeReadFile(join(globalSkillsDir, '.bundled_manifest')))
+    const hubNames = readHubInstalledNames(await safeReadFile(join(globalSkillsDir, '.hub', 'lock.json')))
+    const usageStats = readUsageStats(await safeReadFile(join(globalSkillsDir, '.usage.json')))
 
-    // Scan all skills (supports both two-level and three-level directory structures)
-    const categories = await scanSkillsDir(skillsDir, bundledManifest, hubNames, disabledList, usageStats)
+    // Scan both global and employee_template skill directories
+    const [globalCategories, templateCategories] = await Promise.all([
+      scanSkillsDir(globalSkillsDir, bundledManifest, hubNames, disabledList, usageStats),
+      scanSkillsDir(templateSkillsDir, bundledManifest, hubNames, disabledList, usageStats),
+    ])
 
-    // Read archived skills from .archive/
+    // Merge categories: global categories take priority, template adds missing skills
+    const categoryMap = new Map<string, any>()
+    for (const cat of globalCategories) {
+      categoryMap.set(cat.name, { ...cat, skills: [...cat.skills] })
+    }
+    for (const tcat of templateCategories) {
+      if (categoryMap.has(tcat.name)) {
+        // Merge: add skills from template that don't exist in global
+        const globalCat = categoryMap.get(tcat.name)
+        const globalSkillNames = new Set(globalCat.skills.map((s: any) => s.name))
+        for (const s of tcat.skills) {
+          if (!globalSkillNames.has(s.name)) {
+            globalCat.skills.push(s)
+          }
+        }
+      } else {
+        categoryMap.set(tcat.name, { ...tcat, skills: [...tcat.skills] })
+      }
+    }
+    const categories = Array.from(categoryMap.values())
+
+    // Read archived skills from .archive/ (global only)
     const archived: any[] = []
-    const archiveDir = join(skillsDir, '.archive')
+    const archiveDir = join(globalSkillsDir, '.archive')
+    const archiveEntries = await readdir(archiveDir, { withFileTypes: true }).catch(() => [] as import('fs').Dirent[])
+    for (const entry of archiveEntries) {
+      if (!entry.isDirectory()) continue
+      const skillMd = await safeReadFile(join(archiveDir, entry.name, 'SKILL.md'))
+      if (skillMd) {
+        const usage = usageStats.get(entry.name)
+        archived.push({
+          name: entry.name,
+          description: extractDescription(skillMd),
+          source: getSkillSource(entry.name, bundledManifest, hubNames),
+          patchCount: usage?.patch_count,
+          useCount: usage?.use_count,
+          viewCount: usage?.view_count,
+          pinned: usage?.pinned || undefined,
+        })
+      }
+    }
+    archived.sort((a: any, b: any) => a.name.localeCompare(b.name))
+
+    // Transform: enabled → disabled (inverted boolean for frontend compatibility)
+    const transformSkill = (skill: any) => {
+      const { enabled, ...rest } = skill
+      return { ...rest, disabled: enabled === false ? true : undefined }
+    }
+    for (const cat of categories) {
+      cat.skills = cat.skills.map(transformSkill)
+    }
+    for (const s of archived) { transformSkill(s) }
+
+    ctx.body = { categories, archived }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: `Failed to read skills directory: ${err.message}` }
+  }
+}
+
+/**
+ * List available skills for a specific employee (profile).
+ * Filters by that employee's profile config.yaml skills.disabled list.
+ */
+export async function listAvailable(ctx: any) {
+  const { employeeId } = ctx.params
+  const profileName = employeeId.toLowerCase()
+
+  // Read that employee's profile config.yaml to get profile-specific disabled list
+  let profileDisabledList: string[] = []
+  try {
+    const configPath = join(getProfileDir(profileName), 'config.yaml')
+    const raw = await safeReadFile(configPath)
+    if (raw) {
+      const config = YAML.load(raw) as Record<string, any>
+      profileDisabledList = config?.skills?.disabled || []
+    }
+  } catch { /* ignore */ }
+
+  const globalSkillsDir = join(getHermesDir(), 'skills')
+  const profileSkillsDir = join(getProfileDir(profileName), 'skills')
+  try {
+    // Also read the global active profile's disabled list (for reference only, already handled by scanSkillsDir)
+    const globalConfig = await readConfigYaml()
+    const globalDisabledList: string[] = globalConfig.skills?.disabled || []
+    // Combine both: a skill is disabled if it appears in EITHER list
+    const allDisabled = [...new Set([...globalDisabledList, ...profileDisabledList])]
+
+    // Read provenance sources from global directory
+    const bundledManifest = readBundledManifest(await safeReadFile(join(globalSkillsDir, '.bundled_manifest')))
+    const hubNames = readHubInstalledNames(await safeReadFile(join(globalSkillsDir, '.hub', 'lock.json')))
+    const usageStats = readUsageStats(await safeReadFile(join(globalSkillsDir, '.usage.json')))
+
+    // Scan both global and employee profile skill directories
+    const [globalCategories, profileCategories] = await Promise.all([
+      scanSkillsDir(globalSkillsDir, bundledManifest, hubNames, allDisabled, usageStats),
+      scanSkillsDir(profileSkillsDir, bundledManifest, hubNames, allDisabled, usageStats),
+    ])
+
+    // Merge: global takes priority, profile adds missing skills
+    const categoryMap = new Map<string, any>()
+    for (const cat of globalCategories) {
+      categoryMap.set(cat.name, { ...cat, skills: [...cat.skills] })
+    }
+    for (const pcat of profileCategories) {
+      if (categoryMap.has(pcat.name)) {
+        const globalCat = categoryMap.get(pcat.name)
+        const globalSkillNames = new Set(globalCat.skills.map((s: any) => s.name))
+        for (const s of pcat.skills) {
+          if (!globalSkillNames.has(s.name)) {
+            globalCat.skills.push(s)
+          }
+        }
+      } else {
+        categoryMap.set(pcat.name, { ...pcat, skills: [...pcat.skills] })
+      }
+    }
+    const categories = Array.from(categoryMap.values())
+
+    // Archived skills are not filtered (they are only shown in the archive tab)
+    const archived: any[] = []
+    const archiveDir = join(globalSkillsDir, '.archive')
     const archiveEntries = await readdir(archiveDir, { withFileTypes: true }).catch(() => [] as import('fs').Dirent[])
     for (const entry of archiveEntries) {
       if (!entry.isDirectory()) continue

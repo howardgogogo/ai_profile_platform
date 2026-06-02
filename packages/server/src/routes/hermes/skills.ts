@@ -12,3 +12,6 @@ skillRoutes.get('/api/employee/skills/:name/download', ctrl.download)
 skillRoutes.get('/api/employee/skills/:category/:skill/files', ctrl.listFiles)
 skillRoutes.get('/api/employee/skills/{*path}', ctrl.readFile_)
 skillRoutes.post('/api/employee/skills/upload', ctrl.uploadSkill)
+
+// Employee-specific available skills (filtered by that employee's profile config.yaml skills.disabled)
+skillRoutes.get('/api/employees/:employeeId/available-skills', ctrl.listAvailable)
