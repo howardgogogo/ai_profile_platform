@@ -29,6 +29,7 @@ import {
   assignSkill,
   removeSkill,
   listSkills,
+  listAvailableSkills,
   getEmployeeChannelDefinitions,
   getEmployeeChannels,
   saveEmployeeChannelConfig,
@@ -265,7 +266,7 @@ export default function EmployeeForm() {
 
         // Load other data in parallel, but handle errors independently
         const [skillsData, mcpData, channelDefData, channelConfigData, modelData, knowledgeData, fallbackDefaultModel] = await Promise.all([
-          listSkills().catch(() => []),
+          listAvailableSkills(id).catch(() => []),
           getEmployeeMCPServers(id).catch(() => ({ servers: [] })),
           getEmployeeChannelDefinitions(id).catch(() => ({ channels: {} })),
           getEmployeeChannels(id).catch(() => ({ channels: [] })),
@@ -671,7 +672,7 @@ export default function EmployeeForm() {
           try {
             const uploadFormData = new FormData()
             uploadFormData.append('file', avatarFile)
-            const token = localStorage.getItem('openclaw_access_token')
+            const token = getAccessToken()
             const uploadRes = await fetch(`/api/employee/employees/${encodeURIComponent(employeeId)}/avatar`, {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${token}` },
@@ -688,7 +689,7 @@ export default function EmployeeForm() {
           }
         }
 
-        const token = localStorage.getItem('openclaw_access_token')
+        const token = getAccessToken()
         const headers = {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`,
