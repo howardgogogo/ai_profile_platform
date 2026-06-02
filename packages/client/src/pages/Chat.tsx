@@ -237,32 +237,11 @@ export default function Chat() {
   const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const setStreamingText = useCallback((text: string) => {
-    if (!text) {
-      rawStreamTextRef.current = ''
-      targetTextRef.current = ''
-      setDisplayedText('')
-      if (typewriterTimerRef.current) {
-        clearInterval(typewriterTimerRef.current)
-        typewriterTimerRef.current = null
-      }
-      return
-    }
-    targetTextRef.current = text
-    if (!typewriterTimerRef.current) {
-      typewriterTimerRef.current = setInterval(() => {
-        setDisplayedText(prev => {
-          const target = targetTextRef.current
-          if (prev.length >= target.length) {
-            if (typewriterTimerRef.current) {
-              clearInterval(typewriterTimerRef.current)
-              typewriterTimerRef.current = null
-            }
-            return target
-          }
-          const charsToAdd = Math.min(3, target.length - prev.length)
-          return target.substring(0, prev.length + charsToAdd)
-        })
-      }, 20)
+    rawStreamTextRef.current = ''
+    targetTextRef.current = ''
+    if (typewriterTimerRef.current) {
+      clearInterval(typewriterTimerRef.current)
+      typewriterTimerRef.current = null
     }
   }, [])
 
@@ -385,7 +364,7 @@ export default function Chat() {
 
   useEffect(() => {
     scrollToBottom()
-  }, [messages, displayedText, scrollToBottom])
+  }, [messages, scrollToBottom])
 
   useEffect(() => {
     loadEmployeesCatalog()
@@ -679,6 +658,10 @@ export default function Chat() {
   const startNewSession = (employeeId: string) => {
     const key = `agent:${employeeId}:session-${Date.now()}`
     activeSessionKeyRef.current = key
+    // Revoke blob URLs before clearing pendingFiles to prevent ERR_FILE_NOT_FOUND
+    pendingFiles.forEach(pf => {
+      if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl)
+    })
     setMessages([])
     setPendingFiles([])
     setShowNewSession(false)
@@ -1492,7 +1475,69 @@ export default function Chat() {
                 </div>
               ) : (
                 <div className="space-y-4 max-w-3xl mx-auto">
-                  {messageElements}
+                  {messages.map((msg, i) => {
+                    const employeeId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : null
+                    const emp = employeeId ? employeeAvatarMap[employeeId] : null
+
+                    return (
+                    <div
+                      key={i}
+                      className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`}
+                    >
+                      {msg.role !== 'user' && (
+                        emp?.avatar ? (
+                          <img
+                            src={emp.avatar}
+                            alt={emp.name}
+                            className="h-8 w-8 rounded-full object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                            {emp?.emoji || <Bot size={16} />}
+                          </div>
+                        )
+                      )}
+                      <div className="flex flex-col items-start max-w-[75%]">
+                        <div
+                          className={`rounded-2xl px-4 py-3 w-full ${
+                            msg.role === 'user'
+                              ? 'gradient-primary text-white shadow-lg shadow-primary-shadow'
+                              : 'bg-glass backdrop-blur-sm border border-border-highlight text-text-primary'
+                          }`}
+                        >
+                          {msg.role === 'user' ? (
+                            <div className="text-sm whitespace-pre-wrap break-words">{msg.displayContent || msg.content}</div>
+                          ) : (
+                            <MarkdownContent content={msg.displayContent || msg.content} />
+                          )}
+                          {msg.timestamp && (
+                            <div className={`text-[10px] mt-1 ${
+                              msg.role === 'user' ? 'text-white/60' : 'text-text-tertiary'
+                            }`}>
+                              {formatTime(msg.timestamp)}
+                            </div>
+                          )}
+                        </div>
+                        {msg.role !== 'user' && (
+                          <button
+                            onClick={() => {
+                              navigator.clipboard.writeText(msg.content)
+                              setCopiedIdx(i)
+                              setTimeout(() => setCopiedIdx(null), 2000)
+                            }}
+                            className="flex items-center gap-1 mt-1 px-2 py-0.5 text-[11px] text-text-tertiary hover:text-text-primary rounded transition-colors"
+                          >
+                            {copiedIdx === i ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制</>}
+                          </button>
+                        )}
+                      </div>
+                      {msg.role === 'user' && (
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                          <User size={16} />
+                        </div>
+                      )}
+                    </div>
+                  )})}
                   {sending && (
                     <div className="flex gap-3">
                       {(() => {
@@ -1511,12 +1556,7 @@ export default function Chat() {
                         )
                       })()}
                       <div className="rounded-2xl px-4 py-3 bg-glass backdrop-blur-sm border border-border-highlight max-w-[75%]">
-                        {displayedText ? (
-                          <div className="text-text-primary">
-                            <MarkdownContent content={displayedText} />
-                            <span className="inline-block w-1.5 h-4 ml-0.5 bg-primary rounded-sm animate-pulse align-text-bottom" />
-                          </div>
-                        ) : transientToolName ? (
+                        {transientToolName ? (
                           <div className="flex items-center gap-2 text-sm text-text-tertiary">
                             <Loader2 size={14} className="animate-spin" />
                             正在调用 {transientToolName}...

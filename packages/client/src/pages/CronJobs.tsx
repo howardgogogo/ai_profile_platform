@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Plus, Trash2, Play, Pause, RefreshCw, Loader2, AlertCircle, Clock, X, Search, ChevronDown, ChevronUp, Pencil } from 'lucide-react'
 import type { CronJob, AIEmployee, RunEntry } from '../lib/api'
-import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob, listEmployees, listGateways, listCronRuns, readCronRun, getCronJob, updateCronJob } from '../lib/api'
+import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob, listEmployees, listGateways, listCronRuns, readCronRun, getCronJob, updateCronJob, getEmployeeChannels } from '../lib/api'
 import MarkdownContent from '../components/MarkdownContent'
 
 export default function CronJobs() {
@@ -59,7 +59,7 @@ export default function CronJobs() {
   // Fetch employees for role filter
   useEffect(() => {
     listEmployees().then(data => {
-      setEmployees(data.employees.filter((emp: AIEmployee) => emp.status === 'published'))
+      setEmployees(data.employees)
     }).catch(() => {})
   }, [])
 
@@ -176,24 +176,24 @@ export default function CronJobs() {
           <h1 className="text-2xl font-bold text-text-primary">定时任务</h1>
           <p className="mt-2 text-sm text-text-tertiary">管理 Agent 的定时执行任务</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           {employees.length > 0 && (
             <RoleSelect employees={employees} value={selectedRole} onChange={setSelectedRole} showAll />
           )}
           <button
             onClick={handleRefresh}
             disabled={refreshing}
-            className="flex items-center gap-2 rounded-xl bg-bg-secondary px-4 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 border border-border-subtle shadow-md hover:shadow-lg hover:shadow-primary/10 transition-all"
+            className="flex items-center justify-center gap-2 rounded-xl bg-bg-secondary px-4 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 border border-border-subtle shadow-md hover:shadow-lg hover:shadow-primary/10 transition-all whitespace-nowrap"
           >
             <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-            刷新
+            <span>刷新</span>
           </button>
           <button
             onClick={() => setShowCreate(true)}
-            className="flex items-center gap-2 rounded-xl gradient-primary px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-shadow hover:shadow-lg hover:shadow-primary/25 transition-all"
+            className="flex items-center justify-center gap-2 rounded-xl gradient-primary px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-shadow hover:shadow-lg hover:shadow-primary/25 transition-all whitespace-nowrap"
           >
             <Plus size={16} />
-            新建任务
+            <span>新建任务</span>
           </button>
         </div>
       </div>
@@ -252,6 +252,11 @@ export default function CronJobs() {
                     <p className="text-xs text-text-tertiary mt-1">{job.schedule_display}</p>
                   </div>
                 </div>
+                {job.profile && (
+                  <span className="h-12 rounded-lg bg-primary/10 px-2.5 text-xs font-medium text-primary flex items-center">
+                    {job.profile}
+                  </span>
+                )}
               </div>
 
               {/* Schedule Info */}
@@ -434,14 +439,27 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
   const [to, setTo] = useState('')
   const [selectedRole, setSelectedRole] = useState('')
   const [employees, setEmployees] = useState<AIEmployee[]>([])
+  const [availableChannels, setAvailableChannels] = useState<{ id: string; name: string; icon: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     listEmployees().then(data => {
-      setEmployees(data.employees.filter(emp => emp.status === 'published'))
+      setEmployees(data.employees)
     }).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (selectedRole) {
+      getEmployeeChannels(selectedRole).then(data => {
+        const enabledChannels = data.channels.filter((ch: any) => ch.enabled)
+        setAvailableChannels(enabledChannels.map((ch: any) => ({ id: ch.channel_type, name: getChannelName(ch.channel_type), icon: getChannelIcon(ch.channel_type) })))
+        setChannel('')
+      }).catch(() => setAvailableChannels([]))
+    } else {
+      setAvailableChannels([])
+    }
+  }, [selectedRole])
 
   const handleSubmit = async () => {
     if (!name.trim()) { setError('请输入任务名称'); return }
@@ -605,13 +623,7 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-text-tertiary mb-1.5">渠道</label>
-                <input
-                  type="text"
-                  value={channel}
-                  onChange={e => setChannel(e.target.value)}
-                  placeholder="telegram, discord..."
-                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
-                />
+                <ChannelSelect value={channel} onChange={setChannel} channels={availableChannels} disabled={!selectedRole} />
               </div>
               <div>
                 <label className="block text-xs font-medium text-text-tertiary mb-1.5">发送目标</label>
@@ -660,14 +672,15 @@ function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (jo
   const [to, setTo] = useState(job.to || '')
   const [selectedRole, setSelectedRole] = useState(job.profile || '')
   const [employees, setEmployees] = useState<AIEmployee[]>([])
+  const [availableChannels, setAvailableChannels] = useState<{ id: string; name: string; icon: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     listEmployees().then(data => {
-      setEmployees(data.employees.filter(emp => emp.status === 'published'))
+      setEmployees(data.employees)
     }).catch(() => {})
-    // Fetch full job details to get message
+    // Fetch full job details to get message (may fail if upstream is unavailable)
     getCronJob(job.id).then(fullJob => {
       setName(fullJob.name || job.name || '')
       setMessage(fullJob.message || job.message || '')
@@ -675,13 +688,35 @@ function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (jo
       setEverySeconds(fullJob.schedule_every_ms ? String(fullJob.schedule_every_ms / 1000) : '3600')
       setCronExpr(fullJob.schedule_expr || '')
       setDeliver(!!fullJob.deliver)
-      setChannel(fullJob.channel || '')
-      setTo(fullJob.to || '')
+      setChannel(fullJob.channel || job.channel || '')
+      setTo(fullJob.to || job.to || '')
       setSelectedRole(fullJob.profile || job.profile || '')
     }).catch(() => {
+      // Use job props directly when API fails
       setMessage(job.message || '')
+      setScheduleType(job.schedule_expr ? 'cron' : job.schedule_every_ms ? 'every' : 'every')
+      setEverySeconds(job.schedule_every_ms ? String(job.schedule_every_ms / 1000) : '3600')
+      setCronExpr(job.schedule_expr || '')
+      setDeliver(!!job.deliver)
+      setChannel(job.channel || '')
+      setTo(job.to || '')
+      setSelectedRole(job.profile || '')
     })
   }, [])
+
+  useEffect(() => {
+    if (selectedRole) {
+      getEmployeeChannels(selectedRole).then(data => {
+        const enabledChannels = data.channels.filter((ch: any) => ch.enabled)
+        setAvailableChannels(enabledChannels.map((ch: any) => ({ id: ch.channel_type, name: getChannelName(ch.channel_type), icon: getChannelIcon(ch.channel_type) })))
+        if (!availableChannels.find(ch => ch.id === channel)) {
+          setChannel('')
+        }
+      }).catch(() => setAvailableChannels([]))
+    } else {
+      setAvailableChannels([])
+    }
+  }, [selectedRole])
 
   const handleSubmit = async () => {
     if (!name.trim()) { setError('请输入任务名称'); return }
@@ -845,13 +880,7 @@ function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (jo
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-text-tertiary mb-1.5">渠道</label>
-                <input
-                  type="text"
-                  value={channel}
-                  onChange={e => setChannel(e.target.value)}
-                  placeholder="telegram, discord..."
-                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
-                />
+                <ChannelSelect value={channel} onChange={setChannel} channels={availableChannels} disabled={!selectedRole} />
               </div>
               <div>
                 <label className="block text-xs font-medium text-text-tertiary mb-1.5">发送目标</label>
@@ -897,7 +926,7 @@ function RoleSelect({ employees, value, onChange, showAll }: { employees: AIEmpl
   const selectedEmp = employees.find(emp => emp.id === value)
 
   const filtered = employees.filter(emp =>
-    emp.name.toLowerCase().includes(search.toLowerCase())
+    (emp.name || emp.alias || '').toLowerCase().includes(search.toLowerCase())
   )
 
   useEffect(() => {
@@ -916,20 +945,20 @@ function RoleSelect({ employees, value, onChange, showAll }: { employees: AIEmpl
   }, [open])
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative w-full">
       <button
         type="button"
         onClick={() => { setOpen(!open); if (!open) setSearch('') }}
-        className="w-full flex items-center gap-2 rounded-xl bg-bg-secondary border border-border-subtle px-3.5 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 shadow-md hover:shadow-lg hover:shadow-primary/10 transition-all"
+        className="w-full flex items-center gap-2 rounded-xl bg-bg-secondary border border-border-subtle px-4 py-2.5 text-sm text-text-secondary hover:text-primary hover:border-primary/30 shadow-md hover:shadow-lg hover:shadow-primary/10 transition-all"
       >
-        <span className={`flex-1 text-left ${selectedEmp ? 'text-text-primary' : 'text-text-tertiary'}`}>
-          {showAll && value === '' ? '全部角色' : (selectedEmp ? selectedEmp.name : '选择角色')}
+        <span className={`flex-1 text-left truncate ${selectedEmp ? 'text-text-primary' : 'text-text-tertiary'}`}>
+          {showAll && value === '' ? '全部角色' : (selectedEmp ? `${selectedEmp.name || selectedEmp.alias}${selectedEmp.role ? ' · ' + selectedEmp.role : ''}` : (value || '选择角色'))}
         </span>
-        <ChevronDown size={16} className={`text-text-tertiary transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown size={16} className={`text-text-tertiary transition-transform ${open ? 'rotate-180' : ''} shrink-0`} />
       </button>
 
       {open && (
-        <div className="absolute z-50 mt-2 left-0 right-0 w-full rounded-xl bg-bg-secondary border border-border-medium shadow-xl max-h-60 overflow-hidden">
+        <div className="absolute z-[100] mt-2 left-0 rounded-xl bg-bg-secondary border border-border-medium shadow-xl overflow-visible" style={{ minWidth: '200px' }}>
           <div className="p-2 border-b border-border-subtle">
             <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-bg-tertiary">
               <Search size={14} className="text-text-tertiary flex-shrink-0" />
@@ -947,7 +976,7 @@ function RoleSelect({ employees, value, onChange, showAll }: { employees: AIEmpl
             </div>
           </div>
 
-          <div className="max-h-44 overflow-y-auto">
+          <div className="max-h-52 overflow-y-auto py-1">
             {filtered.length === 0 ? (
               <div className="px-4 py-6 text-center text-sm text-text-tertiary">暂无可用角色</div>
             ) : (
@@ -956,11 +985,103 @@ function RoleSelect({ employees, value, onChange, showAll }: { employees: AIEmpl
                   key={emp.id}
                   type="button"
                   onClick={() => { onChange(emp.id); setOpen(false); setSearch('') }}
-                  className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left hover:bg-bg-tertiary transition-colors"
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left hover:bg-primary/5 transition-colors"
                 >
-                  <span className="text-text-primary">{emp.name}</span>
+                  <div className="flex flex-col flex-1 min-w-0">
+                    <span className="text-text-primary font-medium truncate">{emp.name || emp.alias}</span>
+                    {emp.role && <span className="text-xs text-text-tertiary truncate mt-0.5">{emp.role}</span>}
+                  </div>
                   {emp.id === value && (
-                    <span className="ml-auto rounded-lg bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">已选</span>
+                    <span className="rounded-lg bg-primary px-2 py-0.5 text-[10px] font-medium text-white shrink-0">已选</span>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// --- Channel Select ---
+
+const CHANNEL_LIST = [
+  { id: 'telegram', name: 'Telegram', icon: '✈️' },
+  { id: 'discord', name: 'Discord', icon: '🎮' },
+  { id: 'feishu', name: '飞书', icon: '📘' },
+  { id: 'wechat', name: '企业微信', icon: '💼' },
+  { id: 'dingtalk', name: '钉钉', icon: '💙' },
+  { id: 'matrix', name: 'Matrix', icon: '🔷' },
+  { id: 'slack', name: 'Slack', icon: '💜' },
+  { id: 'mattermost', name: 'Mattermost', icon: '🔵' },
+  { id: 'msteams', name: 'Microsoft Teams', icon: '🟦' },
+  { id: 'qqbot', name: 'QQ', icon: '🐧' },
+  { id: 'wecom', name: '企业微信', icon: '💼' },
+  { id: 'whatsapp', name: 'WhatsApp', icon: '📱' },
+]
+
+function getChannelName(id: string): string {
+  return CHANNEL_LIST.find(ch => ch.id === id)?.name || id
+}
+
+function getChannelIcon(id: string): string {
+  return CHANNEL_LIST.find(ch => ch.id === id)?.icon || '📢'
+}
+
+function ChannelSelect({ value, onChange, channels, disabled }: { value: string; onChange: (id: string) => void; channels?: { id: string; name: string; icon: string }[]; disabled?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  const channelList = Array.isArray(channels) ? channels : []
+  const selectedChannel = channelList.find(ch => ch.id === value)
+
+  useEffect(() => {
+    if (open && inputRef.current) inputRef.current.focus()
+  }, [open])
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    if (open) document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [open])
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => !disabled && setOpen(!open)}
+        disabled={disabled}
+        className="w-full flex items-center gap-2 rounded-xl border border-border-subtle px-4 py-2.5 text-sm text-left transition-all min-w-[120px]"
+      >
+        <span className={`flex-1 text-left truncate ${selectedChannel ? 'text-text-primary' : 'text-text-tertiary'}`}>
+          {selectedChannel ? `${selectedChannel.icon} ${selectedChannel.name}` : '选择渠道'}
+        </span>
+        <ChevronDown size={16} className={`text-text-tertiary transition-transform ${open ? 'rotate-180' : ''} shrink-0`} />
+      </button>
+
+      {open && (
+        <div className="absolute z-50 mt-2 left-0 right-0 w-full rounded-xl bg-bg-secondary border border-border-medium shadow-xl overflow-hidden min-w-[180px]">
+          <div className="max-h-52 overflow-y-auto py-1">
+            {channelList.length === 0 ? (
+              <div className="px-4 py-6 text-center text-sm text-text-tertiary">暂无可用渠道</div>
+            ) : (
+              channelList.map(ch => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => { onChange(ch.id); setOpen(false) }}
+                  className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left hover:bg-primary/5 transition-colors"
+                >
+                  <span className="text-text-primary">{ch.icon}</span>
+                  <span className="text-text-primary truncate">{ch.name}</span>
+                  {ch.id === value && (
+                    <span className="ml-auto rounded-lg bg-primary px-2 py-0.5 text-[10px] font-medium text-white">已选</span>
                   )}
                 </button>
               ))

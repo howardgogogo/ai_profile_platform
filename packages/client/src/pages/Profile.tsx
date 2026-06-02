@@ -11,11 +11,13 @@ export default function Profile() {
   const [form, setForm] = useState({
     name: '',
     email: '',
+    dingtalk: '',
     organization: '',
     department: '',
     position: '',
     phone: '',
   })
+  const [errors, setErrors] = useState({ name: '', email: '', dingtalk: '' })
 
   useEffect(() => {
     loadUser()
@@ -62,25 +64,60 @@ export default function Profile() {
           <form className="mt-8 space-y-6">
             {/* Row 1: 姓名 */}
             <div className="flex items-center">
-              <span className="w-24 text-sm text-text-primary">姓名</span>
+              <span className="w-24 text-sm text-text-primary">姓名<span className="text-red-500">*</span></span>
               <input
                 type="text"
                 placeholder="请输入姓名"
                 value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
-                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                onChange={e => {
+                  setForm({ ...form, name: e.target.value })
+                  setErrors({ ...errors, name: '' })
+                }}
+                className={`flex-1 rounded-xl bg-bg-tertiary border px-3 py-2.5 text-sm text-text-primary outline-none focus:ring-2 ${
+                  errors.name
+                    ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
+                    : 'border-border-subtle focus:border-primary focus:ring-primary/20'
+                }`}
               />
+              {errors.name && <span className="ml-2 text-sm text-red-500">必填</span>}
             </div>
             {/* Row 2: 邮箱 */}
             <div className="flex items-center">
-              <span className="w-24 text-sm text-text-primary">邮箱</span>
+              <span className="w-24 text-sm text-text-primary">邮箱<span className="text-red-500">*</span></span>
               <input
                 type="text"
                 placeholder="请输入邮箱"
                 value={form.email}
-                onChange={e => setForm({ ...form, email: e.target.value })}
-                className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                onChange={e => {
+                  setForm({ ...form, email: e.target.value })
+                  setErrors({ ...errors, email: '' })
+                }}
+                className={`flex-1 rounded-xl bg-bg-tertiary border px-3 py-2.5 text-sm text-text-primary outline-none focus:ring-2 ${
+                  errors.email
+                    ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
+                    : 'border-border-subtle focus:border-primary focus:ring-primary/20'
+                }`}
               />
+              {errors.email && <span className="ml-2 text-sm text-red-500">必填</span>}
+            </div>
+            {/* Row 2.5: 钉钉号 */}
+            <div className="flex items-center">
+              <span className="w-24 text-sm text-text-primary">钉钉号<span className="text-red-500">*</span></span>
+              <input
+                type="text"
+                placeholder="请输入钉钉号"
+                value={form.dingtalk}
+                onChange={e => {
+                  setForm({ ...form, dingtalk: e.target.value })
+                  setErrors({ ...errors, dingtalk: '' })
+                }}
+                className={`flex-1 rounded-xl bg-bg-tertiary border px-3 py-2.5 text-sm text-text-primary outline-none focus:ring-2 ${
+                  errors.dingtalk
+                    ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
+                    : 'border-border-subtle focus:border-primary focus:ring-primary/20'
+                }`}
+              />
+              {errors.dingtalk && <span className="ml-2 text-sm text-red-500">必填</span>}
             </div>
             {/* Row 3: 机构 */}
             <div className="flex items-center">
@@ -131,12 +168,21 @@ export default function Profile() {
             <div className="flex justify-end gap-3 pt-4">
               <button
                 type="button"
+                onClick={() => setErrors({ name: '', email: '', dingtalk: '' })}
                 className="px-6 py-2.5 rounded-xl border border-border-subtle text-sm font-medium text-text-secondary hover:text-text-primary transition-all"
               >
                 取消
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  const newErrors = { name: '', email: '', dingtalk: '' }
+                  if (!form.name.trim()) newErrors.name = 'required'
+                  if (!form.email.trim()) newErrors.email = 'required'
+                  if (!form.dingtalk.trim()) newErrors.dingtalk = 'required'
+                  setErrors(newErrors)
+                  if (newErrors.name || newErrors.email || newErrors.dingtalk) return
+                }}
                 className="px-6 py-2.5 rounded-xl text-sm font-semibold text-white shadow-md gradient-primary hover:shadow-lg transition-all"
               >
                 保存
