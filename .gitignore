@@ -37,3 +37,5 @@ hermes-dependencies.md
 *.sw?
 .superpowers/
 .mcp.json
+# Build artifact symlink
+client
