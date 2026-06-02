@@ -23,6 +23,10 @@ function createProxyConfig(): ProxyOptions {
         proxyRes.headers['x-accel-buffering'] = 'no'
       })
     },
+    timeouts: {
+      proxyTimeout: 120000,
+      upstreamTimeout: 120000,
+    },
   }
 }
 

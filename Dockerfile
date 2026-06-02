@@ -1,27 +1,13 @@
-ARG BASE_IMAGE=nousresearch/hermes-agent:latest
-FROM ${BASE_IMAGE}
-
-USER root
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    make \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN ARCH=$(dpkg --print-architecture) \
-    && if [ "$ARCH" = "amd64" ]; then NODE_ARCH="x64"; else NODE_ARCH="$ARCH"; fi \
-    && echo "Downloading Node.js v23.11.0 for ${NODE_ARCH}" \
-    && curl -fsSL "https://nodejs.org/dist/v23.11.0/node-v23.11.0-linux-${NODE_ARCH}.tar.gz" \
-       -o /tmp/node.tar.gz \
-    && tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 \
-    && rm -f /tmp/node.tar.gz \
-    && node --version
+# ── Build stage ────────────────────────────────────────────
+FROM node:23-alpine AS builder
 
 WORKDIR /app
 
+# Install build tools for node-pty (native module)
+RUN apk add --no-cache python3 make g++
+
 COPY package*.json ./
+
 # Increase Node.js memory limit to prevent OOM during build
 ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm install --ignore-scripts && npm rebuild node-pty
@@ -30,12 +16,36 @@ COPY . .
 
 RUN npm run build && npm prune --omit=dev
 
-ENV NODE_ENV=production
-ENV HOME=/home/agent
-ENV HERMES_HOME=/home/agent/.hermes
+# ── Runtime stage ─────────────────────────────────────────
+FROM node:23-alpine
 
-EXPOSE 6060
+RUN apk add --no-cache dumb-init
 
-# 强制覆盖基础镜像的默认启动脚本，让镜像本身具备独立运行的能力
-ENTRYPOINT ["node", "dist/server/index.js"]
-CMD []
+WORKDIR /app
+
+# Copy built artifacts and package.json
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/package.json ./
+
+# Runtime dependencies only
+RUN apk add --no-cache node-pty \
+    && npm install --omit=dev --ignore-scripts
+
+# Non-root user for security
+RUN addgroup -g 1001 -S nodejs && adduser -S hermes -u 1001
+USER hermes
+
+EXPOSE 9000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+  CMD wget -qO- http://localhost:9000/health || exit 1
+
+# Environment defaults (runtime ENV — can override at docker run)
+ENV NODE_ENV=production \
+    PORT=9000 \
+    UPSTREAM=http://127.0.0.1:8653 \
+    HOME=/home/hermes \
+    HERMES_HOME=/home/hermes/.hermes
+
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["node", "dist/server/index.js"]

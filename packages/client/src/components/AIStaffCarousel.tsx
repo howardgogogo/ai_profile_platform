@@ -134,7 +134,7 @@ export default function AIStaffCarousel({
               <div className="relative h-52 w-52 rounded-full bg-white/95 backdrop-blur-sm
                 border-4 border-white shadow-[0_20px_60px_rgba(249,115,22,0.15),0_0_30px_rgba(249,115,22,0.1)]
                 flex items-center justify-center text-7xl overflow-hidden">
-                {currentEmployee.avatar ? (
+                {currentEmployee.avatar && !currentEmployee.avatar.startsWith('blob:') ? (
                   <img
                     src={currentEmployee.avatar}
                     alt={currentEmployee.name}
