@@ -314,8 +314,45 @@ export class GatewayManager {
 
       writeFileSync(configPath, yaml.dump(cfg, { lineWidth: -1 }), 'utf-8')
       logger.debug('Updated %s: api_server.extra.port = %d', configPath, port)
+
+      // When binding to 0.0.0.0, gateway requires API_SERVER_KEY in .env.
+      // Ensure every profile has one by copying from the global ~/.hermes/.env.
+      if (host === '0.0.0.0') {
+        this.ensureApiServerKey(name)
+      }
     } catch (err) {
       logger.error(err, 'Failed to write config for profile "%s"', name)
+    }
+  }
+
+  private ensureApiServerKey(name: string): void {
+    const globalEnvPath = join(HERMES_BASE, '.env')
+    const profileEnvPath = join(this.profileDir(name), '.env')
+    const globalKey = this.readGlobalApiServerKey(globalEnvPath)
+    if (!globalKey) return
+    try {
+      const profileEnvContent = existsSync(profileEnvPath)
+        ? readFileSync(profileEnvPath, 'utf-8')
+        : ''
+      if (profileEnvContent.includes('API_SERVER_KEY')) return
+      const updated = profileEnvContent
+        ? profileEnvContent.trimEnd() + '\nAPI_SERVER_KEY=' + globalKey + '\n'
+        : 'API_SERVER_KEY=' + globalKey + '\n'
+      writeFileSync(profileEnvPath, updated, 'utf-8')
+      logger.debug('Copied API_SERVER_KEY to %s', profileEnvPath)
+    } catch (err) {
+      logger.error(err, 'Failed to write API_SERVER_KEY for profile "%s"', name)
+    }
+  }
+
+  private readGlobalApiServerKey(envPath: string): string | null {
+    try {
+      if (!existsSync(envPath)) return null
+      const content = readFileSync(envPath, 'utf-8')
+      const match = content.match(/^API_SERVER_KEY\s*=\s*"?([^"\n]+)"?/m)
+      return match?.[1]?.trim() || null
+    } catch {
+      return null
     }
   }
 
@@ -497,12 +534,14 @@ export class GatewayManager {
 
     // 正常系统：先 start，失败则 restart（处理服务已运行的情况）
     logger.info('Starting gateway for profile "%s" (start mode, port: %d)', name, port)
+    let startSucceeded = false
     try {
       const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'start', '--profile', name], {
         timeout: 30000,
         windowsHide: true,
       })
       logger.debug('gateway start output: %s', stdout?.trim())
+      startSucceeded = true
     } catch {
       // start 失败（可能服务已运行），用 restart
       try {
@@ -511,8 +550,17 @@ export class GatewayManager {
           windowsHide: true,
         })
         logger.debug('gateway restart output: %s', stdout?.trim())
+        startSucceeded = true
       } catch (err: any) {
         logger.warn(err, 'gateway start/restart (non-fatal)')
+        // start/restart 都失败，可能是容器环境里没装 systemd service
+        // 降级到 run 模式（detached 子进程）
+        logger.info('Falling back to gateway run mode for profile "%s"', name)
+        spawn(HERMES_BIN, ['gateway', 'run', '--replace', '--profile', name], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        }).unref()
       }
     }
 
