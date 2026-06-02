@@ -73,6 +73,7 @@ export interface ChatHistoryMessage {
   session_id?: string
   role: string
   content: string
+  displayContent?: string
   timestamp: string | number | null
   tool_call_id?: string | null
   tool_calls?: unknown
@@ -733,6 +734,19 @@ export async function listSlashCommands(agentId?: string): Promise<SlashCommands
 export async function listSkills(): Promise<Skill[]> {
   const data = await fetchJSON<{ categories: Array<{ skills: Skill[] }>; archived: Skill[] }>('/api/employee/skills')
   // Flatten skills from all categories
+  const allSkills: Skill[] = []
+  for (const cat of (data.categories || [])) {
+    for (const skill of (cat.skills || [])) {
+      allSkills.push(skill)
+    }
+  }
+  return allSkills
+}
+
+export async function listAvailableSkills(employeeId: string): Promise<Skill[]> {
+  const data = await fetchJSON<{ categories: Array<{ skills: Skill[] }>; archived: Skill[] }>(
+    `/api/employees/${encodeURIComponent(employeeId)}/available-skills`
+  )
   const allSkills: Skill[] = []
   for (const cat of (data.categories || [])) {
     for (const skill of (cat.skills || [])) {

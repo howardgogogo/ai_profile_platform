@@ -487,9 +487,8 @@ export async function getProfile(name: string): Promise<HermesProfileDetail> {
 /**
  * Create a new profile
  */
-export async function createProfile(name: string, clone?: boolean): Promise<string> {
-  const args = ['profile', 'create', name]
-  if (clone) args.push('--clone')
+export async function createProfile(name: string, _clone?: boolean): Promise<string> {
+  const args = ['profile', 'create', name, '--template-from', 'employee_template']
 
   try {
     const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {

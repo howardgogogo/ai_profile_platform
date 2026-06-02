@@ -228,7 +228,7 @@ export default function EmployeeList() {
               <div className="relative shrink-0">
                 <div className="absolute inset-0 rounded-lg bg-gradient-to-br from-primary/20 to-primary-light/20 blur-lg opacity-0 group-hover:opacity-100 transition-opacity" />
                 <div className="relative h-10 w-10 rounded-lg bg-gradient-to-br from-primary-light-bg to-primary-lighter border border-border-highlight shadow flex items-center justify-center text-base overflow-hidden">
-                  {emp.avatar ? (
+                  {emp.avatar && !emp.avatar.startsWith('blob:') ? (
                     <img src={emp.avatar} alt={emp.name} className="h-full w-full object-cover rounded-xl" />
                   ) : (
                     emp.emoji

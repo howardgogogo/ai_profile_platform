@@ -203,18 +203,16 @@ export default function SystemSettings() {
         },
       }
 
-      await Promise.all([
-        fetchJSON('/api/employee/config', {
+      await fetchJSON<{ success: boolean }>('/api/employee/config', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ section: 'sensitive', values: { enabled: sensitiveEnabled } }),
-        }),
-        fetchJSON('/api/employee/config', {
+        })
+      await fetchJSON<{ success: boolean }>('/api/employee/config', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ section: 'gateway', values: updates.gateway }),
-        }),
-      ])
+        })
       flash('设置已保存，请点击「重启网关」使配置生效')
     } catch (err: any) {
       setError(err?.message || '保存失败')

@@ -41,7 +41,7 @@ export async function list(ctx: any) {
 
     // Merge with employee metadata
     const enrichedProfiles = profiles
-      .filter(p => p.name !== 'default')  // Don't expose CLI's default profile in UI
+      .filter(p => p.name !== 'default' && p.name !== 'employee_template')  // Don't expose CLI's default profile in UI
       .map(profile => {
       const metadata = getEmployeeMetadata(profile.name)
       const avatarUrl = getAvatarUrl(profile.name, token)
