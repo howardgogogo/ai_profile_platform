@@ -30,6 +30,7 @@ import { groupChatRoutes, setGroupChatServer } from './hermes/group-chat'
 import { employeeRoutes } from './hermes/employees'
 import { mcpRoutes } from './hermes/adapter'
 import { dingtalkRoutes } from './hermes/dingtalk-webhook'
+import { blacklistRoutes } from './hermes/network-blacklist'
 
 /**
  * Register all routes on the Koa app.
@@ -70,6 +71,7 @@ export function registerRoutes(app: any, requireAuth: (ctx: Context, next: Next)
   app.use(cronHistoryRoutes.routes())        // Must be before proxy
   app.use(employeeRoutes.routes())           // Must be before proxy
   app.use(mcpRoutes.routes())                // Adapter stubs - before proxy (proxy catch-all matches everything)
+  app.use(blacklistRoutes.routes())
   app.use(proxyRoutes.routes())
 
   // Proxy catch-all middleware (must be last)
