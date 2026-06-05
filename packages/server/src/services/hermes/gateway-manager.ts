@@ -49,6 +49,8 @@ const execFileAsync = promisify(execFile)
 
 const HERMES_BASE = resolve(homedir(), '.hermes')
 const HERMES_BIN = process.env.HERMES_BIN?.trim() || 'hermes'
+const GATEWAY_PORT_START = parseInt(process.env.GATEWAY_PORT_START || '8642', 10)
+const GATEWAY_PORT_END = parseInt(process.env.GATEWAY_PORT_END || '65535', 10)
 
 /**
  * 检测系统的 init 系统（服务管理器）
@@ -177,13 +179,16 @@ export class GatewayManager {
       const cfg = yaml.load(content) as any || {}
 
       const extra = cfg?.platforms?.api_server?.extra
-      const rawPort = extra?.port || 8642
-      const port = typeof rawPort === 'number' ? rawPort : parseInt(rawPort, 10) || 8642
+      const rawPort = extra?.port || GATEWAY_PORT_START
+      const port = typeof rawPort === 'number' ? rawPort : parseInt(rawPort, 10) || GATEWAY_PORT_START
       const host = extra?.host || '127.0.0.1'
-      // 端口超出合法范围时回退到默认值
-      return { port: port > 0 && port <= 65535 ? port : 8642, host }
+      // Trust the port from config.yaml. The range check belongs in resolvePort()
+      // (called only at gateway startup), not here — otherwise an env-var change
+      // (e.g. GATEWAY_PORT_END shrinking) would make a still-running gateway
+      // appear to be on the wrong port, breaking health checks and chat routing.
+      return { port, host }
     } catch {
-      return { port: 8642, host: '127.0.0.1' }
+      return { port: GATEWAY_PORT_START, host: '127.0.0.1' }
     }
   }
 
@@ -244,12 +249,12 @@ export class GatewayManager {
     })
   }
 
-  /** 从 base 端口开始递增查找空闲端口（上限 65535） */
+  /** 从 base 端口开始递增查找空闲端口（上限 GATEWAY_PORT_END） */
   private findFreePort(base: number, host = '127.0.0.1', reservedPorts = new Set<number>()): Promise<number> {
     return new Promise((resolve, reject) => {
       const tryPort = (port: number) => {
-        if (port > 65535) {
-          reject(new Error(`No free port found in range ${base}-65535`))
+        if (port > GATEWAY_PORT_END) {
+          reject(new Error(`No free port found in range ${base}-${GATEWAY_PORT_END}`))
           return
         }
         if (reservedPorts.has(port)) {
@@ -394,8 +399,15 @@ export class GatewayManager {
         this.writeProfilePort(name, newPort, host)
         port = newPort
       } else {
-        // 端口空闲，写入完整配置（确保 api_server 配置齐全）
-        this.writeProfilePort(name, port, host)
+        // 端口空闲，但必须在范围内；超范围则重新分配置信端口
+        if (port >= GATEWAY_PORT_START && port <= GATEWAY_PORT_END) {
+          this.writeProfilePort(name, port, host)
+        } else {
+          const newPort = await this.findFreePort(GATEWAY_PORT_START, host, usedPorts)
+          logger.info('Port %d out of range for profile "%s", reassigning to %d', port, name, newPort)
+          this.writeProfilePort(name, newPort, host)
+          port = newPort
+        }
       }
     }
 
