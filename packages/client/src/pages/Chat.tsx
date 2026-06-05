@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import MarkdownContent from '../components/MarkdownContent'
 import { useNotifications } from '../components/NotificationProvider'
+import { useToast } from '../components/ToastProvider'
 import {
   getSession,
   sendChatMessage,
@@ -193,6 +194,36 @@ function formatTime(isoOrTimestamp: string | number | null): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${time}`
 }
 
+async function copyToClipboard(text: string): Promise<boolean> {
+  // Prefer the async Clipboard API, but fall back to execCommand for
+  // insecure contexts (http://, non-localhost) where navigator.clipboard
+  // is undefined or writeText() rejects.
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // fall through to legacy path
+    }
+  }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.top = '0'
+    textarea.style.left = '0'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  } catch {
+    return false
+  }
+}
+
 async function loadSessionMessages(key: string): Promise<SessionDetail['messages']> {
   // All messages are stored in Hermes sessions, regardless of session type
   try {
@@ -205,6 +236,7 @@ async function loadSessionMessages(key: string): Promise<SessionDetail['messages
 
 export default function Chat() {
   const { registerPendingSession, clearPendingSession } = useNotifications()
+  const { showToast } = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
 
   // Session list state
@@ -1549,10 +1581,15 @@ export default function Chat() {
                         </div>
                         {msg.role !== 'user' && (
                           <button
-                            onClick={() => {
-                              navigator.clipboard.writeText(msg.content)
-                              setCopiedIdx(i)
-                              setTimeout(() => setCopiedIdx(null), 2000)
+                            onClick={async () => {
+                              const text = msg.displayContent || msg.content
+                              const ok = await copyToClipboard(text)
+                              if (ok) {
+                                setCopiedIdx(i)
+                                setTimeout(() => setCopiedIdx(null), 2000)
+                              } else {
+                                showToast({ message: '复制失败，请手动选择文本', type: 'error' })
+                              }
                             }}
                             className="flex items-center gap-1 mt-1 px-2 py-0.5 text-[11px] text-text-tertiary hover:text-text-primary rounded transition-colors"
                           >
