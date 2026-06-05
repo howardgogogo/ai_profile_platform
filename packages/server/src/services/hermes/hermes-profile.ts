@@ -31,6 +31,13 @@ export function getActiveConfigPath(): string {
 }
 
 /**
+ * Get the global config.yaml path (all profiles share this).
+ */
+export function getGlobalConfigPath(): string {
+  return join(HERMES_BASE, 'config.yaml')
+}
+
+/**
  * Get the active profile's auth.json path.
  */
 export function getActiveAuthPath(): string {

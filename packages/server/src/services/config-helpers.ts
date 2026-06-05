@@ -3,7 +3,7 @@ import { readdir, stat } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import YAML from 'js-yaml'
-import { getActiveProfileDir, getActiveConfigPath, getActiveEnvPath, getActiveAuthPath, getProfileEnvPath } from './hermes/hermes-profile'
+import { getActiveProfileDir, getActiveConfigPath, getActiveEnvPath, getActiveAuthPath, getProfileEnvPath, getGlobalConfigPath } from './hermes/hermes-profile'
 import { logger } from './logger'
 
 // --- Provider env var mapping (from hermes providers.py HERMES_OVERLAYS + config.py) ---
@@ -77,6 +77,32 @@ export async function readConfigYaml(): Promise<Record<string, any>> {
 export async function writeConfigYaml(config: Record<string, any>): Promise<void> {
   const cp = configPath()
   await copyFile(cp, cp + '.bak')
+  const yamlStr = YAML.dump(config, {
+    lineWidth: -1,
+    noRefs: true,
+    quotingType: '"',
+  })
+  await writeFile(cp, yamlStr, 'utf-8')
+}
+
+// Global config (~/.hermes/config.yaml) — used for shared config like model providers
+// that all profiles/roles consume. Distinct from readConfigYaml which targets the
+// active profile's config.
+export async function readGlobalConfigYaml(): Promise<Record<string, any>> {
+  const cp = getGlobalConfigPath()
+  try {
+    const raw = await readFile(cp, 'utf-8')
+    return (YAML.load(raw) as Record<string, any>) || {}
+  } catch {
+    return {}
+  }
+}
+
+export async function writeGlobalConfigYaml(config: Record<string, any>): Promise<void> {
+  const cp = getGlobalConfigPath()
+  try {
+    await copyFile(cp, cp + '.bak')
+  } catch { /* backup may fail if file doesn't exist */ }
   const yamlStr = YAML.dump(config, {
     lineWidth: -1,
     noRefs: true,

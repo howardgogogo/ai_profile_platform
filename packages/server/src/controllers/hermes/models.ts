@@ -1,8 +1,9 @@
 import { readFile } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
+import { homedir } from 'os'
 import { join } from 'path'
 import { getActiveEnvPath, getActiveAuthPath, getAllProfileConfigs, getProfileDir } from '../../services/hermes/hermes-profile'
-import { readConfigYaml, writeConfigYaml, fetchProviderModels, buildModelGroups, PROVIDER_ENV_MAP } from '../../services/config-helpers'
+import { readConfigYaml, writeConfigYaml, readGlobalConfigYaml, writeGlobalConfigYaml, fetchProviderModels, buildModelGroups, PROVIDER_ENV_MAP } from '../../services/config-helpers'
 import { buildProviderModelMap, PROVIDER_PRESETS } from '../../shared/providers'
 import { getCopilotModelsDetailed, resolveCopilotOAuthToken, type CopilotModelMeta } from '../../services/hermes/copilot-models'
 import { readAppConfig } from '../../services/app-config'
@@ -228,7 +229,9 @@ export async function getAvailable(ctx: any) {
 
 export async function getConfigModels(ctx: any) {
   try {
-    const config = await readConfigYaml()
+    // Model config is GLOBAL (shared by all roles/profiles), not per-profile.
+    // Read from ~/.hermes/config.yaml instead of the active profile.
+    const config = await readGlobalConfigYaml()
     const { default: defaultModel, groups } = buildModelGroups(config)
 
     const customProviders = config.custom_providers || []
@@ -236,6 +239,48 @@ export async function getConfigModels(ctx: any) {
     for (const cp of customProviders) {
       if (cp && cp.name) {
         providers['custom:' + cp.name] = cp
+      }
+    }
+
+    // Build builtin providers info: base_url from env/PROVIDER_PRESETS, api_key masked
+    // Used by the client to echo config in the edit form for builtin providers.
+    // Env is read from the GLOBAL ~/.hermes/.env (model config is shared by all
+    // roles/profiles, so per-profile env is not the right place for these keys).
+    const parseEnvFile = (content: string): Record<string, string> => {
+      const result: Record<string, string> = {}
+      for (const line of content.split('\n')) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith('#')) continue
+        const cleaned = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed
+        const eqIdx = cleaned.indexOf('=')
+        if (eqIdx === -1) continue
+        const key = cleaned.slice(0, eqIdx).trim()
+        let val = cleaned.slice(eqIdx + 1).trim()
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1)
+        }
+        if (val) result[key] = val
+      }
+      return result
+    }
+    const hermesBase = process.env.HERMES_HOME || join(homedir(), '.hermes')
+    const mergedEnv: Record<string, string> = {}
+    try { Object.assign(mergedEnv, parseEnvFile(await readFile(join(hermesBase, '.env'), 'utf-8'))) } catch { /* global env may not exist */ }
+
+    const builtinProviders: Record<string, any> = {}
+    for (const [providerKey, envMapping] of Object.entries(PROVIDER_ENV_MAP)) {
+      const apiKey = envMapping.api_key_env ? mergedEnv[envMapping.api_key_env] || '' : ''
+      const baseUrlEnv = envMapping.base_url_env ? mergedEnv[envMapping.base_url_env] || '' : ''
+      const preset = PROVIDER_PRESETS.find((p: any) => p.value === providerKey)
+      const defaultBaseUrl = preset?.base_url || ''
+      const baseUrl = baseUrlEnv || defaultBaseUrl
+      if (baseUrl) {
+        builtinProviders[providerKey] = {
+          base_url: baseUrl,
+          api_key: apiKey ? '****' : undefined,
+          api_key_env: envMapping.api_key_env || undefined,
+          base_url_env: envMapping.base_url_env || undefined,
+        }
       }
     }
 
@@ -285,6 +330,7 @@ export async function getConfigModels(ctx: any) {
     ctx.body = {
       models,
       configured_providers: providers,
+      builtin_providers: builtinProviders,
       default_model: defaultModel,
       profile_models: profileModels,
     }
@@ -299,7 +345,9 @@ export async function setConfigModel(ctx: any) {
   const { default: defaultModel, provider: reqProvider, providers } = body
 
   try {
-    const config = await readConfigYaml()
+    // Model config is GLOBAL — read/write ~/.hermes/config.yaml, not the active profile.
+    // Each role (profile) reads from this global config, so no per-profile sync needed.
+    const config = await readGlobalConfigYaml()
 
     if (defaultModel !== undefined) {
       if (typeof config.model !== 'object' || config.model === null) { config.model = {} }
@@ -309,6 +357,21 @@ export async function setConfigModel(ctx: any) {
 
     if (providers && typeof providers === 'object') {
       if (!Array.isArray(config.custom_providers)) { config.custom_providers = [] }
+      const validNames = new Set<string>()
+      for (const poolKey of Object.keys(providers)) {
+        if (poolKey in PROVIDER_ENV_MAP) continue
+        const cleanKey = poolKey.startsWith('custom:') ? poolKey.slice('custom:'.length) : poolKey
+        validNames.add(cleanKey.trim().toLowerCase().replace(/ /g, '-'))
+      }
+      // Only filter custom_providers when the request actually names at least
+      // one custom provider. Otherwise an empty/builtin-only payload would wipe
+      // the entire custom_providers list, including entries the client never
+      // asked to remove.
+      if (validNames.size > 0) {
+        config.custom_providers = (config.custom_providers as any[]).filter(
+          (cp: any) => cp?.name && validNames.has(cp.name.trim().toLowerCase().replace(/ /g, '-'))
+        )
+      }
       for (const [poolKey, providerData] of Object.entries(providers)) {
         const p = providerData as any
         if (!p) continue
@@ -337,36 +400,7 @@ export async function setConfigModel(ctx: any) {
       }
     }
 
-    await writeConfigYaml(config)
-
-    // Sync model and custom_providers to all profiles
-    const syncModel = config.model ? { ...config.model } : undefined
-    const syncCustomProviders = config.custom_providers ? [...config.custom_providers] : undefined
-    if (syncModel || syncCustomProviders) {
-      const allConfigs = getAllProfileConfigs()
-      for (const { path } of allConfigs) {
-        try {
-          const raw = readFileSync(path, 'utf-8')
-          const profileConfig = (YAML.load(raw) as Record<string, any>) || {}
-
-          if (syncModel) {
-            profileConfig.model = { ...(profileConfig.model || {}), ...syncModel }
-          }
-          if (syncCustomProviders) {
-            profileConfig.custom_providers = [...syncCustomProviders]
-          }
-
-          const yamlStr = YAML.dump(profileConfig, { lineWidth: -1, noRefs: true, quotingType: '"', forceQuotes: true })
-          readFileSync(path, 'utf-8') // verify we can read
-          // Use writeFileSync to avoid changing readFile to async
-          const { writeFileSync: wfs } = require('fs')
-          wfs(path, yamlStr, 'utf-8')
-        } catch (err) {
-          // Skip profiles that fail to update
-          console.error(`Failed to sync config to ${path}:`, err)
-        }
-      }
-    }
+    await writeGlobalConfigYaml(config)
 
     ctx.body = { success: true }
   } catch (err: any) {

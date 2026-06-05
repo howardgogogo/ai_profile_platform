@@ -1,7 +1,7 @@
 import { readFile, writeFile, copyFile } from 'fs/promises'
 import YAML from 'js-yaml'
 import { restartGateway } from '../../services/hermes/hermes-cli'
-import { getActiveConfigPath, getActiveEnvPath } from '../../services/hermes/hermes-profile'
+import { getActiveConfigPath, getActiveEnvPath, getGlobalConfigPath } from '../../services/hermes/hermes-profile'
 import { saveEnvValue } from '../../services/config-helpers'
 
 const PLATFORM_SECTIONS = new Set([
@@ -10,7 +10,14 @@ const PLATFORM_SECTIONS = new Set([
   'approvals',
 ])
 
+// Sections that are global (shared by all profiles)
+const GLOBAL_SECTIONS = new Set([
+  'context', 'sensitive', 'networkBlacklist',
+  'session_reset', 'realtime_monitor',
+])
+
 const configPath = () => getActiveConfigPath()
+const globalConfigPath = () => getGlobalConfigPath()
 const envPath = () => getActiveEnvPath()
 
 const envPlatformMap: Record<string, [string, string]> = {
@@ -98,6 +105,11 @@ async function readConfig(): Promise<Record<string, any>> {
   return (YAML.load(raw) as Record<string, any>) || {}
 }
 
+async function readGlobalConfig(): Promise<Record<string, any>> {
+  const raw = await readFile(globalConfigPath(), 'utf-8')
+  return (YAML.load(raw) as Record<string, any>) || {}
+}
+
 async function writeConfig(data: Record<string, any>): Promise<void> {
   const cp = configPath()
   await copyFile(cp, cp + '.bak')
@@ -110,28 +122,67 @@ async function writeConfig(data: Record<string, any>): Promise<void> {
   await writeFile(cp, yamlStr, 'utf-8')
 }
 
+async function writeGlobalConfig(data: Record<string, any>): Promise<void> {
+  const cp = globalConfigPath()
+  await copyFile(cp, cp + '.bak')
+  const yamlStr = YAML.dump(data, {
+    lineWidth: -1,
+    noRefs: true,
+    quotingType: '"',
+    forceQuotes: true,
+  })
+  await writeFile(cp, yamlStr, 'utf-8')
+}
+
+function resolveConfigPath(section: string): { read: () => Promise<Record<string, any>>; write: (data: Record<string, any>) => Promise<void> } {
+  if (GLOBAL_SECTIONS.has(section)) {
+    return { read: readGlobalConfig, write: writeGlobalConfig }
+  }
+  return { read: readConfig, write: writeConfig }
+}
+
 export async function getConfig(ctx: any) {
   try {
-    const config = await readConfig()
-    const envPlatforms = await readEnvPlatforms()
-    if (Object.keys(envPlatforms).length > 0) {
-      const existing = config.platforms || {}
-      for (const [platform, vals] of Object.entries(envPlatforms)) {
-        existing[platform] = { ...(existing[platform] || {}), ...(vals as Record<string, any>) }
-      }
-      config.platforms = existing
-    }
     const { section, sections } = ctx.query
+
     if (section) {
-      ctx.body = { [section as string]: config[section as string] || {} }
-    } else if (sections) {
+      // Single section: use global for global sections
+      if (GLOBAL_SECTIONS.has(section as string)) {
+        const config = await readGlobalConfig()
+        ctx.body = { [section as string]: config[section as string] || {} }
+      } else {
+        const config = await readConfig()
+        ctx.body = { [section as string]: config[section as string] || {} }
+      }
+      return
+    }
+
+    if (sections) {
       const keys = (sections as string).split(',')
       const result: Record<string, any> = {}
-      for (const key of keys) { result[key.trim()] = config[key.trim()] || {} }
+      // For global sections, read from global config; otherwise from active profile
+      const globalKeys: string[] = []
+      const profileKeys: string[] = []
+      for (const key of keys) {
+        const k = key.trim()
+        if (GLOBAL_SECTIONS.has(k)) globalKeys.push(k)
+        else profileKeys.push(k)
+      }
+      if (globalKeys.length > 0) {
+        const globalConfig = await readGlobalConfig()
+        for (const k of globalKeys) { result[k] = globalConfig[k] || {} }
+      }
+      if (profileKeys.length > 0) {
+        const profileConfig = await readConfig()
+        for (const k of profileKeys) { result[k] = profileConfig[k] || {} }
+      }
       ctx.body = result
-    } else {
-      ctx.body = config
+      return
     }
+
+    // No section specified: merge both global and profile configs
+    const [globalConfig, profileConfig] = await Promise.all([readGlobalConfig(), readConfig()])
+    ctx.body = { ...globalConfig, ...profileConfig }
   } catch (err: any) {
     ctx.status = 500; ctx.body = { error: err.message }
   }
@@ -143,9 +194,15 @@ export async function updateConfig(ctx: any) {
     ctx.status = 400; ctx.body = { error: 'Missing section or values' }; return
   }
   try {
-    const config = await readConfig()
-    config[section] = deepMerge(config[section] || {}, values)
-    await writeConfig(config)
+    const resolver = resolveConfigPath(section)
+    const config = await resolver.read()
+    if (section === 'session_reset' || section === 'realtime_monitor') {
+      // Handle these as top-level replacements (avoids deepMerge issues with 0 values)
+      Object.assign(config, { [section]: values })
+    } else {
+      config[section] = deepMerge(config[section] || {}, values)
+    }
+    await resolver.write(config)
     // Clear sensitive config cache when sensitive section is updated
     if (section === 'sensitive') {
       const { clearSensitiveConfigCache } = await import('../../services/hermes/sensitive-config')
