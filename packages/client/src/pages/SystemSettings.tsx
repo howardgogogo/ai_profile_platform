@@ -13,8 +13,21 @@ import {
   ChevronDown,
   Search,
   Plus,
+  Clock,
 } from 'lucide-react'
-import { getStatus, fetchJSON, restartGateway } from '../lib/api'
+import {
+  getStatus,
+  fetchJSON,
+  restartGateway,
+  getNetworkBlacklist,
+  updateNetworkBlacklist,
+  createNetworkBlacklistRule,
+  updateNetworkBlacklistRule,
+  deleteNetworkBlacklistRule,
+  type NetworkBlacklistRule,
+  type NetworkBlacklistRuleStatus,
+  type NetworkBlacklistRuleType,
+} from '../lib/api'
 
 interface GatewayConfig {
   gateway?: {
@@ -43,12 +56,14 @@ export default function SystemSettings() {
   const [memoryEnabled, setMemoryEnabled] = useState(false)
   const [userProfileEnabled, setUserProfileEnabled] = useState(false)
   const [memoryRetention, setMemoryRetention] = useState('90天')
+  const [memoryRetentionCustom, setMemoryRetentionCustom] = useState(365)
   const [memoryCharLimit, setMemoryCharLimit] = useState(10000)
   const [userProfileCharLimit, setUserProfileCharLimit] = useState(5000)
   const [sessionAutoReset, setSessionAutoReset] = useState(false)
   const [resetMode, setResetMode] = useState('空闲+定时')
   const [idleTimeout, setIdleTimeout] = useState(30)
   const [scheduledResetTime, setScheduledResetTime] = useState('03:00')
+  const [scheduledResetTimeCustom, setScheduledResetTimeCustom] = useState('12:00')
   const [realtimeMonitor, setRealtimeMonitor] = useState(false)
   const [logFiles, setLogFiles] = useState<{ name: string; size: string; modified: string }[]>([])
   const [selectedLog, setSelectedLog] = useState('')
@@ -68,6 +83,20 @@ export default function SystemSettings() {
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false)
   const [logSearch, setLogSearch] = useState('')
   const [blacklistModalOpen, setBlacklistModalOpen] = useState(false)
+  const [blacklistRules, setBlacklistRules] = useState<NetworkBlacklistRule[]>([])
+  const [blacklistPolicy, setBlacklistPolicy] = useState<'block' | 'log'>('block')
+  const [blacklistSaving, setBlacklistSaving] = useState(false)
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null)
+  const [ruleFormOpen, setRuleFormOpen] = useState(false)
+  const [ruleModalOpen, setRuleModalOpen] = useState(false)
+  const [ruleForm, setRuleForm] = useState<{
+    name: string
+    content: string
+    description: string
+    status: NetworkBlacklistRuleStatus
+  }>({ name: '', content: '', description: '', status: 'enabled' })
+  const [ruleFormErrors, setRuleFormErrors] = useState<{ name?: string; content?: string }>({})
+  const [ruleSaveError, setRuleSaveError] = useState<string>('')
   const empContainerRef = useRef<HTMLDivElement>(null)
   const logContainerRef = useRef<HTMLDivElement>(null)
   const levelContainerRef = useRef<HTMLDivElement>(null)
@@ -101,6 +130,19 @@ export default function SystemSettings() {
   const resetTimeOptions = ['00:00', '03:00', '06:00', '自定义时间']
   const logLevelOptions = ['DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL']
   const pageSizeOptions = ['50', '100', '200', '500']
+  const blacklistRuleTypes: Array<{ value: NetworkBlacklistRuleType; label: string }> = [
+    { value: 'domain', label: '域名' },
+    { value: 'url', label: 'URL' },
+    { value: 'keyword', label: '关键词' },
+    { value: 'ip', label: 'IP地址' },
+    { value: 'filetype', label: '文件类型' },
+  ]
+  const blacklistTypeLabels = Object.fromEntries(blacklistRuleTypes.map(item => [item.value, item.label])) as Record<NetworkBlacklistRuleType, string>
+  const blacklistStatusLabels: Record<NetworkBlacklistRuleStatus, string> = { enabled: '启用', disabled: '停用' }
+  const filteredBlacklistRules = blacklistRules.filter(rule => {
+    const statusMatched = statusValue === '全部' || blacklistStatusLabels[rule.status] === statusValue
+    return statusMatched
+  })
 
   const loadLogFiles = async () => {
     try {
@@ -154,10 +196,14 @@ export default function SystemSettings() {
     setLoading(true)
     setError('')
     try {
-      const [statusData, configData, sensitiveData] = await Promise.all([
+      const [statusData, configData, sensitiveData, blacklistData, contextData, sessionResetData, monitorData] = await Promise.all([
         getStatus().catch(() => null),
         fetchJSON<{ config: GatewayConfig }>('/api/employee/config?section=gateway').catch(() => ({ config: null })),
         fetchJSON<{ sensitive?: { enabled?: boolean } }>('/api/employee/config?section=sensitive').catch(() => ({})),
+        getNetworkBlacklist().catch(() => ({ enabled: false, policy: 'block' as const, rules: [] })),
+        fetchJSON<{ context?: any }>('/api/employee/config?section=context').catch(() => ({})),
+        fetchJSON<{ session_reset?: any }>('/api/employee/config?section=session_reset').catch(() => ({})),
+        fetchJSON<{ realtime_monitor?: any }>('/api/employee/config?section=realtime_monitor').catch(() => ({})),
       ])
       setStatus(statusData)
       if (configData.config) {
@@ -171,6 +217,43 @@ export default function SystemSettings() {
       }
       if (sensitiveData?.sensitive?.enabled !== undefined) {
         setSensitiveEnabled(sensitiveData.sensitive.enabled)
+      }
+      setNetworkEnabled(blacklistData.enabled)
+      setBlacklistPolicy(blacklistData.policy)
+      setBlacklistRules(blacklistData.rules || [])
+      // Load memory settings from context.memory section
+      const mem = contextData?.context?.memory
+      if (mem) {
+        setMemoryEnabled(mem.memory_enabled ?? false)
+        setUserProfileEnabled(mem.user_profile_enabled ?? false)
+        setMemoryCharLimit(mem.memory_char_limit ?? 10000)
+        setUserProfileCharLimit(mem.user_char_limit ?? 5000)
+        // Convert days to display string
+        const retentionDays = mem.memory_retention_days
+        if (retentionDays) {
+          const retentionMap: Record<number, string> = { 7: '7天', 30: '30天', 90: '90天', 180: '180天' }
+          const mapped = retentionMap[retentionDays]
+          if (mapped) {
+            setMemoryRetention(mapped)
+          } else {
+            setMemoryRetention('自定义')
+            setMemoryRetentionCustom(retentionDays)
+          }
+        }
+      }
+      setRealtimeMonitor(monitorData?.realtime_monitor?.enabled ?? false)
+      // Load session reset settings (dedicated top-level section)
+      if (sessionResetData?.session_reset) {
+        const sr = sessionResetData.session_reset
+        const mode = sr.mode || 'off'
+        setSessionAutoReset(mode !== 'off')
+        const modeMap: Record<string, string> = { both: '空闲+定时', idle: '空闲重置', scheduled: '定时重置' }
+        setResetMode(mode !== 'off' ? (modeMap[mode] || '空闲+定时') : '空闲+定时')
+        setIdleTimeout(sr.idle_minutes ?? 30)
+        const atHour = sr.at_hour
+        if (atHour !== undefined) {
+          setScheduledResetTime(`${String(atHour).padStart(2, '0')}:00`)
+        }
       }
     } catch (err: any) {
       setError(err?.message || '加载失败')
@@ -213,6 +296,54 @@ export default function SystemSettings() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ section: 'gateway', values: updates.gateway }),
         })
+      await updateNetworkBlacklist({ enabled: networkEnabled, policy: blacklistPolicy })
+      // Save memory settings to context.memory section
+      const retentionMap: Record<string, number> = {
+        '7天': 7, '30天': 30, '90天': 90, '180天': 180,
+      }
+      await fetchJSON<{ success: boolean }>('/api/employee/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            section: 'context',
+            values: {
+              memory: {
+                memory_enabled: memoryEnabled,
+                user_profile_enabled: userProfileEnabled,
+                memory_char_limit: parseInt(String(memoryCharLimit), 10) || 10000,
+                user_char_limit: parseInt(String(userProfileCharLimit), 10) || 5000,
+                memory_retention_days: memoryRetention === '自定义' ? memoryRetentionCustom : (retentionMap[memoryRetention] || 90),
+              },
+            },
+          }),
+        })
+      // Save session reset settings (as separate top-level section)
+      const modeReverseMap: Record<string, string> = {
+        '空闲重置': 'idle', '定时重置': 'scheduled', '空闲+定时': 'both',
+      }
+      const sessionMode = sessionAutoReset ? (modeReverseMap[resetMode] || 'both') : 'off'
+      await fetchJSON<{ success: boolean }>('/api/employee/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            section: 'session_reset',
+            values: {
+              mode: sessionMode,
+              idle_minutes: parseInt(String(idleTimeout), 10) || 30,
+              at_hour: parseInt((scheduledResetTime === '自定义时间' ? scheduledResetTimeCustom : scheduledResetTime).split(':')[0], 10),
+            },
+          }),
+        })
+      await fetchJSON<{ success: boolean }>('/api/employee/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            section: 'realtime_monitor',
+            values: {
+              enabled: realtimeMonitor,
+            },
+          }),
+        })
       flash('设置已保存，请点击「重启网关」使配置生效')
     } catch (err: any) {
       setError(err?.message || '保存失败')
@@ -222,6 +353,101 @@ export default function SystemSettings() {
   }
 
   const [configError, setConfigError] = useState('')
+
+  const resetRuleForm = () => {
+    setEditingRuleId(null)
+    setRuleForm({ name: '', content: '', description: '', status: 'enabled' })
+    setRuleFormErrors({})
+    setRuleSaveError('')
+    setRuleFormOpen(false)
+  }
+
+  const startCreateRule = () => {
+    setEditingRuleId(null)
+    setRuleForm({ name: '', content: '', description: '', status: 'enabled' })
+    setRuleFormErrors({})
+    setRuleSaveError('')
+    setRuleModalOpen(true)
+  }
+
+  const startEditRule = (rule: NetworkBlacklistRule) => {
+    setEditingRuleId(rule.id)
+    setRuleForm({ name: rule.name, content: rule.content, description: rule.description || '', status: rule.status })
+    setRuleFormErrors({})
+    setRuleSaveError('')
+    setRuleModalOpen(true)
+  }
+
+  const saveBlacklistRule = async () => {
+    const name = ruleForm.name.trim()
+    const content = ruleForm.content.trim()
+
+    // Validate
+    if (!name) {
+      setRuleFormErrors({ name: '请输入规则名称' })
+      return
+    }
+    if (name.length > 50) {
+      setRuleFormErrors({ name: '规则名称不能超过50个字符' })
+      return
+    }
+    if (!content) {
+      setRuleFormErrors({ content: '请输入 URL 正则表达式' })
+      return
+    }
+    try {
+      new RegExp(content)
+    } catch {
+      setRuleFormErrors({ content: '请输入合法的正则表达式' })
+      return
+    }
+    const isDuplicate = blacklistRules.some(r => r.content === content && r.id !== editingRuleId)
+    if (isDuplicate) {
+      setRuleFormErrors({ content: '该 URL 正则表达式已存在' })
+      return
+    }
+
+    setBlacklistSaving(true)
+    setRuleSaveError('')
+    try {
+      if (editingRuleId) {
+        const updated = await updateNetworkBlacklistRule(editingRuleId, { ...ruleForm, name, content })
+        setBlacklistRules(rules => rules.map(rule => rule.id === editingRuleId ? updated : rule))
+        flash('黑名单规则已更新')
+      } else {
+        const created = await createNetworkBlacklistRule({ ...ruleForm, name, content, createdBy: 'admin' })
+        setBlacklistRules(rules => [created, ...rules])
+        flash('黑名单规则已新增')
+      }
+      setRuleModalOpen(false)
+      resetRuleForm()
+    } catch (err: any) {
+      setRuleSaveError(err?.message || '保存黑名单规则失败')
+    } finally {
+      setBlacklistSaving(false)
+    }
+  }
+
+  const toggleBlacklistRule = async (rule: NetworkBlacklistRule) => {
+    const nextStatus: NetworkBlacklistRuleStatus = rule.status === 'enabled' ? 'disabled' : 'enabled'
+    try {
+      const updated = await updateNetworkBlacklistRule(rule.id, { status: nextStatus })
+      setBlacklistRules(rules => rules.map(item => item.id === rule.id ? updated : item))
+    } catch (err: any) {
+      setError(err?.message || '更新黑名单规则状态失败')
+    }
+  }
+
+  const removeBlacklistRule = async (rule: NetworkBlacklistRule) => {
+    if (!confirm(`确定删除规则「${rule.content}」？`)) return
+    try {
+      await deleteNetworkBlacklistRule(rule.id)
+      setBlacklistRules(rules => rules.filter(item => item.id !== rule.id))
+      flash('黑名单规则已删除')
+    } catch (err: any) {
+      setError(err?.message || '删除黑名单规则失败')
+    }
+  }
 
   const handleRestart = async () => {
     if (!confirm('确定要重启网关？重启期间服务将短暂不可用。')) return
@@ -385,6 +611,23 @@ export default function SystemSettings() {
 
           <div className="flex items-center gap-6">
             <div className="flex-1">
+              <h3 className="text-lg font-semibold text-text-primary mb-2">命中处理策略</h3>
+              <p className="text-sm text-text-tertiary">
+                选择命中黑名单规则后阻断联网检索，或仅记录日志用于审计
+              </p>
+            </div>
+            <select
+              value={blacklistPolicy}
+              onChange={e => setBlacklistPolicy(e.target.value as 'block' | 'log')}
+              className="px-4 py-2 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            >
+              <option value="block">阻断</option>
+              <option value="log">仅记录</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <div className="flex-1">
               <h3 className="text-lg font-semibold text-text-primary mb-2">黑名单规则管理</h3>
               <p className="text-sm text-text-tertiary">
                 维护不可访问的域名、URL、关键词、IP地址或文件类型
@@ -443,21 +686,44 @@ export default function SystemSettings() {
           </div>
 
           <div className="flex items-center gap-6">
-            <div className="flex-1">
+            <div className={`flex-1 ${!memoryEnabled ? 'opacity-50' : ''}`}>
               <h3 className="text-lg font-semibold text-text-primary mb-2">记忆保留周期</h3>
               <p className="text-sm text-text-tertiary">
                 选择记忆保留的时长
               </p>
             </div>
-            <select
-              value={memoryRetention}
-              onChange={e => setMemoryRetention(e.target.value)}
-              className="px-4 py-2 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            >
-              {retentionOptions.map(opt => (
-                <option key={opt} value={opt}>{opt}</option>
-              ))}
-            </select>
+            {memoryRetention === '自定义' ? (
+              <div className={`flex items-center gap-2 ${!memoryEnabled ? 'opacity-50 pointer-events-none' : ''}`}>
+                <input
+                  type="number"
+                  min="1"
+                  value={memoryRetentionCustom}
+                  onChange={e => setMemoryRetentionCustom(Number(e.target.value))}
+                  disabled={!memoryEnabled}
+                  className="w-24 h-10 px-4 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:bg-bg-tertiary disabled:cursor-not-allowed"
+                />
+                <span className="text-sm text-text-tertiary">天</span>
+                <button
+                  onClick={() => setMemoryRetention('90天')}
+                  disabled={!memoryEnabled}
+                  className="h-10 px-3 rounded-xl text-sm text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary transition-colors disabled:cursor-not-allowed"
+                  title="返回选择"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            ) : (
+              <select
+                value={memoryRetention}
+                onChange={e => setMemoryRetention(e.target.value)}
+                disabled={!memoryEnabled}
+                className="px-4 py-2 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:bg-bg-tertiary disabled:cursor-not-allowed"
+              >
+                {retentionOptions.map(opt => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="flex items-center gap-6">
@@ -574,15 +840,34 @@ export default function SystemSettings() {
                 每天在指定时间自动重置会话
               </p>
             </div>
-            <select
-              value={scheduledResetTime}
-              onChange={e => setScheduledResetTime(e.target.value)}
-              className="px-4 py-2 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            >
-              {resetTimeOptions.map(opt => (
-                <option key={opt} value={opt}>{opt}</option>
-              ))}
-            </select>
+            {scheduledResetTime === '自定义时间' ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="time"
+                  value={scheduledResetTimeCustom}
+                  onChange={e => setScheduledResetTimeCustom(e.target.value)}
+                  className="w-32 h-10 px-4 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 cursor-pointer"
+                  style={{ colorScheme: 'light' }}
+                />
+                <button
+                  onClick={() => { setScheduledResetTime('03:00'); setScheduledResetTimeCustom('12:00') }}
+                  className="h-10 px-3 rounded-xl text-sm text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary transition-colors"
+                  title="返回选择"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            ) : (
+              <select
+                value={scheduledResetTime}
+                onChange={e => setScheduledResetTime(e.target.value)}
+                className="px-4 py-2 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              >
+                {resetTimeOptions.map(opt => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="flex items-center gap-6">
@@ -856,42 +1141,158 @@ export default function SystemSettings() {
             </div>
             <div className="p-6">
               <div className="flex items-center justify-between mb-4">
-                <button className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white" style={{ background: 'linear-gradient(135deg, #1e6f3f 0%, #166534 100%)' }}>
+                <button
+                  onClick={startCreateRule}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
+                  style={{ background: 'linear-gradient(135deg, #1e6f3f 0%, #166534 100%)' }}
+                >
                   <Plus size={16} />
                   新增规则
                 </button>
+                <span className="text-xs text-text-tertiary">共 {blacklistRules.length} 条规则</span>
               </div>
+              {/* Blacklist Rule Form Modal */}
+      {ruleModalOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="rounded-2xl bg-bg-secondary border border-border-medium shadow-2xl w-[600px] overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text-primary">新增规则</h2>
+              <button
+                onClick={() => { setRuleModalOpen(false); resetRuleForm() }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-bg-tertiary text-text-tertiary hover:text-text-primary hover:bg-bg-secondary transition-all cursor-pointer shadow-sm"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-6">
+              <div className="space-y-5">
+                {/* 规则名称 */}
+                <div>
+                  <label className="block text-sm font-medium text-text-primary mb-2">规则名称 <span className="text-red-500">*</span></label>
+                  <input
+                    type="text"
+                    value={ruleForm.name}
+                    onChange={e => setRuleForm(form => ({ ...form, name: e.target.value }))}
+                    onBlur={e => {
+                      const trimmed = e.target.value.trim()
+                      setRuleForm(form => ({ ...form, name: trimmed }))
+                      if (!trimmed) setRuleFormErrors(err => ({ ...err, name: '请输入规则名称' }))
+                      else if (trimmed.length > 50) setRuleFormErrors(err => ({ ...err, name: '规则名称不能超过50个字符' }))
+                      else setRuleFormErrors(err => ({ ...err, name: undefined }))
+                    }}
+                    placeholder="例:禁止访问社交平台"
+                    maxLength={50}
+                    className={`w-full px-4 py-3 rounded-xl text-sm text-text-primary bg-white border ${ruleFormErrors.name ? 'border-red-500' : 'border-border-subtle'} outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary`}
+                  />
+                  {ruleFormErrors.name && <p className="mt-1 text-xs text-red-500">{ruleFormErrors.name}</p>}
+                </div>
+
+                {/* URL正则表达式 */}
+                <div>
+                  <label className="block text-sm font-medium text-text-primary mb-2">URL正则表达式 <span className="text-red-500">*</span></label>
+                  <textarea
+                    value={ruleForm.content}
+                    onChange={e => {
+                      if (e.target.value.length <= 500) {
+                        setRuleForm(form => ({ ...form, content: e.target.value }))
+                        setRuleFormErrors(err => ({ ...err, content: undefined }))
+                      }
+                    }}
+                    onBlur={e => {
+                      const trimmed = e.target.value.trim()
+                      setRuleForm(form => ({ ...form, content: trimmed }))
+                      if (!trimmed) {
+                        setRuleFormErrors(err => ({ ...err, content: '请输入 URL 正则表达式' }))
+                      } else {
+                        try {
+                          new RegExp(trimmed)
+                          // Check for duplicate
+                          const isDuplicate = blacklistRules.some(r => r.content === trimmed && r.id !== editingRuleId)
+                          if (isDuplicate) {
+                            setRuleFormErrors(err => ({ ...err, content: '该 URL 正则表达式已存在' }))
+                          } else {
+                            setRuleFormErrors(err => ({ ...err, content: undefined }))
+                          }
+                        } catch {
+                          setRuleFormErrors(err => ({ ...err, content: '请输入合法的正则表达式' }))
+                        }
+                      }
+                    }}
+                    placeholder="例如：^https?://.*example\.com/.*"
+                    rows={4}
+                    className={`w-full px-4 py-3 rounded-xl text-sm text-text-primary bg-white border ${ruleFormErrors.content ? 'border-red-500' : 'border-border-subtle'} outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary font-mono resize-none`}
+                  />
+                  <p className="mt-1 text-xs text-text-tertiary">支持标准Javascript正则表达式，注意转义</p>
+                  {ruleFormErrors.content && (
+                    <p className="mt-1 text-xs text-red-500">{ruleFormErrors.content}</p>
+                  )}
+                </div>
+
+                {/* 说明 */}
+                <div>
+                  <label className="block text-sm font-medium text-text-primary mb-2">说明</label>
+                  <textarea
+                    value={ruleForm.description}
+                    onChange={e => {
+                      if (e.target.value.length <= 200) {
+                        setRuleForm(form => ({ ...form, description: e.target.value }))
+                      }
+                    }}
+                    placeholder="请输入规则说明"
+                    rows={3}
+                    className="w-full px-4 py-3 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none"
+                  />
+                  {ruleForm.description.length >= 200 && (
+                    <p className="mt-1 text-xs text-red-500">说明不能超过 200 个字符</p>
+                  )}
+                </div>
+
+                {/* 状态 */}
+                <div>
+                  <label className="block text-sm font-medium text-text-primary mb-2">状态</label>
+                  <select
+                    value={ruleForm.status}
+                    onChange={e => setRuleForm(form => ({ ...form, status: e.target.value as NetworkBlacklistRuleStatus }))}
+                    className="w-full px-4 py-3 rounded-xl text-sm text-text-primary bg-white border border-border-subtle outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="enabled">启用</option>
+                    <option value="disabled">停用</option>
+                  </select>
+                </div>
+              </div>
+
+              {ruleSaveError && (
+                <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200">
+                  <p className="text-sm text-red-600">{ruleSaveError}</p>
+                </div>
+              )}
+
+              {/* Buttons */}
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  onClick={() => { setRuleModalOpen(false); resetRuleForm() }}
+                  className="px-5 py-2.5 rounded-xl text-sm font-medium text-text-secondary bg-white border border-border-subtle hover:text-text-primary transition-all"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={saveBlacklistRule}
+                  disabled={blacklistSaving}
+                  className="px-5 py-2.5 rounded-xl text-sm font-medium text-white disabled:opacity-50 transition-all"
+                  style={{ backgroundColor: '#3b82f6' }}
+                >
+                  {blacklistSaving && <Loader2 size={14} className="animate-spin inline mr-1" />}
+                  保存规则
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
               <div className="flex items-center justify-end mb-4">
                 <div className="flex items-center gap-3 mr-auto">
-                  <span className="text-sm text-text-secondary">规则类型:</span>
-                  <div className="relative" ref={ruleTypeContainerRef}>
-                    <button
-                      type="button"
-                      onClick={() => setRuleTypeDropdownOpen(!ruleTypeDropdownOpen)}
-                      className="flex items-center justify-between h-9 px-3 rounded-xl bg-bg-tertiary border border-border-subtle text-sm text-text-primary outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20 min-w-[120px]"
-                    >
-                      <span>{ruleTypeValue || '请选择'}</span>
-                      <ChevronDown size={14} className={`text-text-tertiary transition-transform ${ruleTypeDropdownOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    {ruleTypeDropdownOpen && (
-                      <div className="absolute z-50 mt-1 min-w-[140px] rounded-lg bg-bg-secondary border border-border-medium shadow-xl overflow-hidden">
-                        {['全部', '域名', 'URL', '关键词', 'IP地址', '文件类型'].map(opt => (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => { setRuleTypeValue(opt); setRuleTypeDropdownOpen(false) }}
-                            className="w-full flex items-center px-3 py-2 text-sm text-left hover:bg-bg-tertiary transition-colors"
-                          >
-                            <span className="text-text-primary">{opt}</span>
-                            {opt === ruleTypeValue && (
-                              <span className="ml-auto rounded-lg bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">已选</span>
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <span className="text-sm text-text-secondary ml-4">状态:</span>
+                  <span className="text-sm text-text-secondary">状态:</span>
                   <div className="relative" ref={statusContainerRef}>
                     <button
                       type="button"
@@ -931,8 +1332,8 @@ export default function SystemSettings() {
                 <table className="w-full text-sm">
                   <thead className="bg-bg-tertiary border-b border-border-subtle">
                     <tr>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">规则类型</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">黑名单内容</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">规则名称</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">URL正则表达式</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">说明</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">状态</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-text-tertiary">创建人</th>
@@ -941,9 +1342,49 @@ export default function SystemSettings() {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-text-tertiary">暂无数据</td>
-                    </tr>
+                    {filteredBlacklistRules.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-text-tertiary">暂无数据</td>
+                      </tr>
+                    ) : filteredBlacklistRules.map(rule => (
+                      <tr key={rule.id} className="border-b border-border-subtle last:border-b-0 hover:bg-bg-tertiary/50">
+                        <td className="px-4 py-3 text-text-primary max-w-[180px] truncate" title={rule.name}>{rule.name || '-'}</td>
+                        <td className="px-4 py-3 font-mono text-xs text-text-primary max-w-[220px] truncate" title={rule.content}>{rule.content}</td>
+                        <td className="px-4 py-3 text-text-secondary max-w-[180px] truncate" title={rule.description}>{rule.description || '-'}</td>
+                        <td className="px-4 py-3">
+                          <button
+                            onClick={() => toggleBlacklistRule(rule)}
+                            className={`rounded-lg px-2 py-1 text-xs font-medium ${
+                              rule.status === 'enabled'
+                                ? 'bg-success-bg text-success'
+                                : 'bg-bg-tertiary text-text-tertiary'
+                            }`}
+                          >
+                            {blacklistStatusLabels[rule.status]}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3 text-text-secondary">{rule.createdBy || '-'}</td>
+                        <td className="px-4 py-3 text-text-secondary text-xs">
+                          {rule.updatedAt ? new Date(rule.updatedAt).toLocaleString() : '-'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => startEditRule(rule)}
+                              className="text-xs font-medium text-primary hover:text-primary/80"
+                            >
+                              编辑
+                            </button>
+                            <button
+                              onClick={() => removeBlacklistRule(rule)}
+                              className="text-xs font-medium text-error hover:text-error/80"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
