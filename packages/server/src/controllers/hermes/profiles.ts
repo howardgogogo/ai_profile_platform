@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, unlinkSync, writeFileSync } from 'fs'
-import { mkdir, writeFile } from 'fs/promises'
+import { mkdir, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { tmpdir } from 'os'
 import * as hermesCli from '../../services/hermes/hermes-cli'
@@ -7,13 +7,57 @@ import { SessionDeleter } from '../../services/hermes/session-deleter'
 import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
 import { logger } from '../../services/logger'
 import { smartCloneCleanup } from '../../services/hermes/profile-credentials'
-import { getEmployeeMetadata, getAvatarRelativePath } from '../../services/hermes/employee-service'
+import { getEmployeeMetadata, getAvatarRelativePath, saveEmployeeMetadata } from '../../services/hermes/employee-service'
+import { getProfileDir, readProfileConfig, writeProfileConfig } from '../../services/hermes/hermes-profile'
+import { getHermesDir, readConfigYaml, safeReadFile } from '../../services/config-helpers'
+import YAML from 'js-yaml'
 
 function getAvatarUrl(profileName: string, token?: string): string | undefined {
   const avatarPath = getAvatarRelativePath(profileName)
   if (!avatarPath) return undefined
   const tokenParam = token ? `?token=${token}` : ''
   return `/api/employee/employees/${encodeURIComponent(profileName)}/avatar${tokenParam}`
+}
+
+async function collectSkillNames(skillsDir: string): Promise<string[]> {
+  const skillNames: string[] = []
+  if (!existsSync(skillsDir)) return skillNames
+
+  const scanDir = async (dir: string) => {
+    const entries = await readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const fullPath = join(dir, entry.name)
+      if (!entry.isDirectory()) continue
+      const skillMdPath = join(fullPath, 'SKILL.md')
+      if (existsSync(skillMdPath)) {
+        skillNames.push(entry.name)
+      } else {
+        await scanDir(fullPath)
+      }
+    }
+  }
+
+  await scanDir(skillsDir)
+  return skillNames
+}
+
+async function getDefaultEnabledSkillNames(): Promise<string[]> {
+  const templateConfigPath = join(getProfileDir('employee_template'), 'config.yaml')
+  const templateConfigRaw = await safeReadFile(templateConfigPath)
+  const templateConfig = templateConfigRaw ? (YAML.load(templateConfigRaw) as Record<string, any>) : {}
+  const templateDisabled = new Set<string>(templateConfig?.skills?.disabled || [])
+  const templateSkillNames = await collectSkillNames(join(getProfileDir('employee_template'), 'skills'))
+
+  const globalConfig = await readConfigYaml()
+  const globalDisabled = new Set<string>(globalConfig?.skills?.disabled || [])
+  const globalSkillNames = await collectSkillNames(join(getHermesDir(), 'skills'))
+
+  const templateSkillNameSet = new Set(templateSkillNames)
+  return [...new Set([
+    ...templateSkillNames.filter(skillName => !templateDisabled.has(skillName)),
+    ...globalSkillNames.filter(skillName => !templateSkillNameSet.has(skillName) && !globalDisabled.has(skillName)),
+  ])]
 }
 
 export async function list(ctx: any) {
@@ -40,30 +84,38 @@ export async function list(ctx: any) {
     }
 
     // Merge with employee metadata
-    const enrichedProfiles = profiles
-      .filter(p => p.name !== 'default' && p.name !== 'employee_template')  // Don't expose CLI's default profile in UI
-      .map(profile => {
-      const metadata = getEmployeeMetadata(profile.name)
-      const avatarUrl = getAvatarUrl(profile.name, token)
-      return {
-        ...profile,
-        active: profile.name === activeProfileName,
-        avatar: avatarUrl || metadata?.avatar || '',
-        alias: metadata?.alias || '',
-        role: metadata?.role || '',
-        description: metadata?.description || '',
-        keywords: metadata?.keywords || [],
-        personality: metadata?.personality || '',
-        skills_preferences: metadata?.skills_preferences || { enabled: [], disabled: [] },
-        mcp_services: metadata?.mcp_services || [],
-        persona_description: metadata?.persona_description || '',
-        persona_tone: metadata?.persona_tone || '',
-        personality_tags: metadata?.personality_tags || [],
-        expertise_domains: metadata?.expertise_domains || [],
-        status: metadata?.status || 'draft',
-      }
-    })
-
+    const enrichedProfiles = await Promise.all(
+      profiles
+        .filter(p => p.name !== 'default' && p.name !== 'employee_template')  // Don't expose CLI's default profile in UI
+        .map(async profile => {
+        const profileName = profile.name
+        const metadata = getEmployeeMetadata(profileName)
+        const avatarUrl = getAvatarUrl(profileName, token)
+        // Read skills_preferences from config.yaml (source of truth for skill enable/disable)
+        const profileConfig = await readProfileConfig(profileName)
+        const configDisabled: string[] = profileConfig?.skills?.disabled || []
+        const metaEnabled = metadata?.skills_preferences?.enabled || []
+        return {
+          ...profile,
+          active: profileName === activeProfileName,
+          avatar: avatarUrl || metadata?.avatar || '',
+          alias: metadata?.alias || '',
+          role: metadata?.role || '',
+          description: metadata?.description || '',
+          keywords: metadata?.keywords || [],
+          personality: metadata?.personality || '',
+          skills_preferences: {
+            enabled: metaEnabled,
+            disabled: configDisabled,
+          },
+          mcp_services: metadata?.mcp_services || [],
+          persona_description: metadata?.persona_description || '',
+          persona_tone: metadata?.persona_tone || '',
+          personality_tags: metadata?.personality_tags || [],
+          expertise_domains: metadata?.expertise_domains || [],
+          status: metadata?.status || 'draft',
+        }
+      }))
     ctx.body = { profiles: enrichedProfiles }
   } catch (err: any) {
     ctx.status = 500
@@ -119,6 +171,61 @@ export async function create(ctx: any) {
         logger.error(err, 'Failed to start gateway for profile "%s"', name)
       }
     }
+
+    try {
+      const defaultEnabledSkills = await getDefaultEnabledSkillNames()
+      const profileConfig = await readProfileConfig(name)
+      if (!profileConfig.skills) profileConfig.skills = {}
+      if (!Array.isArray(profileConfig.skills.disabled)) profileConfig.skills.disabled = []
+      profileConfig.skills.disabled = profileConfig.skills.disabled.filter((skillName: string) => !defaultEnabledSkills.includes(skillName))
+      await writeProfileConfig(name, profileConfig)
+      saveEmployeeMetadata(name, {
+        skills_preferences: {
+          enabled: defaultEnabledSkills,
+          disabled: [],
+        },
+      })
+
+      // Sync channels from employee_template config.yaml to new profile's employee.yaml
+      try {
+        const templateConfigPath = join(getProfileDir('employee_template'), 'config.yaml')
+        const templateConfigRaw = await safeReadFile(templateConfigPath)
+        if (templateConfigRaw) {
+          const templateConfig = YAML.load(templateConfigRaw) as Record<string, any>
+          const templatePlatforms = templateConfig?.platforms || {}
+          const channelEntries: any[] = []
+          for (const [channelType, channelCfg] of Object.entries(templatePlatforms)) {
+            if (channelCfg && typeof channelCfg === 'object') {
+              // Copy template's config values (extra fields, token, etc.) to the new role
+              const cfg = channelCfg as Record<string, any>
+              const channelConfig: Record<string, any> = {}
+              if (cfg.extra) {
+                // Flatten extra fields into channelConfig for display
+                for (const [k, v] of Object.entries(cfg.extra)) {
+                  channelConfig[k] = v
+                }
+              }
+              // Also include top-level token/enabled fields
+              if (cfg.token) channelConfig.token = cfg.token
+              channelEntries.push({
+                channel_type: channelType,
+                enabled: !!(cfg as any).enabled,
+                config: channelConfig,
+              })
+            }
+          }
+          if (channelEntries.length > 0) {
+            saveEmployeeMetadata(name, { channels: channelEntries })
+          }
+        }
+      } catch (err: any) {
+        logger.error(err, 'Failed to sync channels from template for profile "%s"', name)
+      }
+    } catch (err: any) {
+      logger.error(err, 'Failed to initialize skills_preferences for profile "%s"', name)
+      // Non-fatal: don't fail profile creation
+    }
+
     ctx.body = {
       success: true,
       message: output.trim(),
@@ -134,14 +241,20 @@ export async function create(ctx: any) {
 
 export async function get(ctx: any) {
   try {
-    const profile = await hermesCli.getProfile(ctx.params.name)
-    const metadata = getEmployeeMetadata(ctx.params.name)
+    const profileName = ctx.params.name
+    const profile = await hermesCli.getProfile(profileName)
+    const metadata = getEmployeeMetadata(profileName)
     const authHeader = ctx.get('authorization') || ''
     let token = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : undefined
     if (!token) {
       token = ctx.query.token as string | undefined
     }
-    const avatarUrl = getAvatarUrl(ctx.params.name, token)
+    const avatarUrl = getAvatarUrl(profileName, token)
+    // Read skills_preferences from config.yaml (source of truth for skill enable/disable)
+    const profileConfig = await readProfileConfig(profileName)
+    const configDisabled: string[] = profileConfig?.skills?.disabled || []
+    // Also get metadata enabled list (skills copied to profile's skills directory)
+    const metaEnabled = metadata?.skills_preferences?.enabled || []
     const enrichedProfile = {
       ...profile,
       avatar: avatarUrl || metadata?.avatar || '',
@@ -150,7 +263,10 @@ export async function get(ctx: any) {
       description: metadata?.description || '',
       keywords: metadata?.keywords || [],
       personality: metadata?.personality || '',
-      skills_preferences: metadata?.skills_preferences || { enabled: [], disabled: [] },
+      skills_preferences: {
+        enabled: metaEnabled,
+        disabled: configDisabled,
+      },
       mcp_services: metadata?.mcp_services || [],
       persona_description: metadata?.persona_description || '',
       persona_tone: metadata?.persona_tone || '',

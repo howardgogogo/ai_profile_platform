@@ -41,7 +41,6 @@ import {
   bindEmployeeToMCP,
   unbindEmployeeFromMCP,
   fetchJSON,
-  getAccessToken,
   listModels,
   startGateway,
 } from '../lib/api'
@@ -67,6 +66,8 @@ interface Skill {
   icon: string
   enabled?: boolean
   disabled?: boolean
+  defaultEnabled?: boolean
+  templateSkill?: boolean
 }
 
 interface MCPServer {
@@ -231,15 +232,21 @@ export default function EmployeeForm() {
       // Each API call is independent so one failure doesn't block others
       listSkills()
         .then(skillsData => {
-          // Filter out globally disabled skills (unless already assigned to this employee)
-          setSkills((skillsData || []).map((s: any) => ({
+          const visibleSkills = (skillsData || []).filter((s: any) => s.templateSkill || s.defaultEnabled)
+          const defaultEnabledSkillNames = new Set(
+            visibleSkills.filter((s: any) => s.defaultEnabled).map((s: any) => s.name),
+          )
+          setSkills(visibleSkills.map((s: any) => ({
             id: s.name,
             name: s.name,
             description: s.description || '',
             icon: 'wrench',
-            enabled: false,
+            enabled: s.defaultEnabled === true,
             disabled: s.disabled === true,
+            defaultEnabled: s.defaultEnabled === true,
+            templateSkill: s.templateSkill === true,
           })))
+          setSelectedSkills(defaultEnabledSkillNames)
         })
         .catch(err => console.error('Failed to load skills:', err))
 
@@ -295,11 +302,14 @@ export default function EmployeeForm() {
         })
 
         // Map skills with enabled status (both enabled and disabled from employee.yaml)
-        const empSkillNames = new Set((empData as any).skills?.map((s: any) => s.name) || [])
-        const empEnabledSkillNames = new Set((empData as any).skills?.filter((s: any) => s.enabled).map((s: any) => s.name) || [])
+        // empData.skills_preferences.enabled contains enabled skill names
+        // empData.skills_preferences.disabled contains disabled skill names
+        const empEnabledSkillNames = new Set(empData.skills_preferences?.enabled || [])
+        // Skills not in enabled or disabled lists are "not globally disabled and not assigned" → show but don't select
+        const empDisabledSkillNames = new Set(empData.skills_preferences?.disabled || [])
         // Keep skills that are: 1) not globally disabled, OR 2) already assigned to this employee
         const mappedSkills = (skillsData || [])
-          .filter((s: any) => s.disabled !== true || empSkillNames.has(s.name))
+          .filter((s: any) => s.disabled !== true || empDisabledSkillNames.has(s.name) || empEnabledSkillNames.has(s.name))
           .map((s: any) => ({
             id: s.name,
             name: s.name,
@@ -394,13 +404,26 @@ export default function EmployeeForm() {
     const config = channelConfigs[channelType]
     const def = channelDefinitions[channelType]
 
+    // Field key mapping: camelCase (UI field key) -> snake_case (storage key)
+    const fieldKeyMap: Record<string, string> = {
+      clientId: 'client_id',
+      clientSecret: 'client_secret',
+      webhookEnabled: 'webhook_enabled',
+      webhookHost: 'webhook_host',
+      webhookPort: 'webhook_port',
+      webhookToken: 'webhook_token',
+      webhookSecret: 'webhook_secret',
+    }
+
     const initialData: Record<string, string | boolean> = {}
     if (def?.fields) {
       for (const field of def.fields) {
+        const storedKey = fieldKeyMap[field.key] || field.key
+        const value = config?.config?.[storedKey]
         if (field.type === 'boolean') {
-          initialData[field.key] = !!(config?.config?.[field.key])
+          initialData[field.key] = !!value
         } else {
-          initialData[field.key] = (config?.config?.[field.key] as string) || ''
+          initialData[field.key] = (value as string) || ''
         }
       }
     }
@@ -446,13 +469,9 @@ export default function EmployeeForm() {
       const formData = new FormData()
       formData.append('file', file)
 
-      const token = getAccessToken()
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-
       const res = await fetch(`/api/employee/profiles/${encodeURIComponent(id)}/knowledge`, {
         method: 'POST',
-        headers,
+        credentials: 'include',
         body: formData,
       })
 
@@ -489,19 +508,16 @@ export default function EmployeeForm() {
       try {
         const formData = new FormData()
         formData.append('file', file)
-        const token = getAccessToken()
-        const headers: Record<string, string> = {}
-        if (token) headers['Authorization'] = `Bearer ${token}`
         const res = await fetch(`/api/employee/employees/${encodeURIComponent(id)}/avatar`, {
           method: 'POST',
-          headers,
+          credentials: 'include',
           body: formData,
         })
         if (!res.ok) throw new Error('Upload failed')
         URL.revokeObjectURL(localPreviewUrl)
         const result = await res.json()
         const avatarUrl = result.avatar
-          ? `/api/employee/employees/${encodeURIComponent(id)}/avatar?t=${Date.now()}${token ? `&token=${token}` : ''}`
+          ? `/api/employee/employees/${encodeURIComponent(id)}/avatar?t=${Date.now()}`
           : formData.avatar
         setFormData(prev => ({ ...prev, avatar: avatarUrl }))
         showToast({ message: '头像上传成功！', type: 'success' })
@@ -662,6 +678,28 @@ export default function EmployeeForm() {
 
         setEditing(false)
         showToast({ message: '保存成功！', type: 'success' })
+
+        // Reload employee data so skills state is fresh for the next edit cycle
+        if (id) {
+          const [empData, skillsData] = await Promise.all([
+            getEmployee(id),
+            listAvailableSkills(id).catch(() => []),
+          ])
+
+          const empEnabledSkillNames = new Set(empData.skills_preferences?.enabled || [])
+          const empDisabledSkillNames = new Set(empData.skills_preferences?.disabled || [])
+          const mappedSkills = (skillsData || [])
+            .filter((s: any) => s.disabled !== true || empDisabledSkillNames.has(s.name) || empEnabledSkillNames.has(s.name))
+            .map((s: any) => ({
+              id: s.name,
+              name: s.name,
+              description: s.description || '',
+              icon: 'wrench',
+              enabled: empEnabledSkillNames.has(s.name),
+            }))
+          setSkills(mappedSkills)
+          setSelectedSkills(empEnabledSkillNames)
+        }
       } else {
         // Create new employee
         const result = await createEmployee(data)
@@ -672,10 +710,9 @@ export default function EmployeeForm() {
           try {
             const uploadFormData = new FormData()
             uploadFormData.append('file', avatarFile)
-            const token = getAccessToken()
             const uploadRes = await fetch(`/api/employee/employees/${encodeURIComponent(employeeId)}/avatar`, {
               method: 'POST',
-              headers: { 'Authorization': `Bearer ${token}` },
+              credentials: 'include',
               body: uploadFormData,
             })
             if (uploadRes.ok) {
@@ -689,10 +726,8 @@ export default function EmployeeForm() {
           }
         }
 
-        const token = getAccessToken()
         const headers = {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
         }
 
         // Track errors for reporting

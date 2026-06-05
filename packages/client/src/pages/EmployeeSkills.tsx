@@ -29,14 +29,16 @@ export default function EmployeeSkills() {
       .then(([empData, skillsData]) => {
         setEmployeeName(empData.name)
         // Map available skills with enabled status
-        const empSkillNames = new Set(empData.skills?.map((s: any) => s.name) || [])
+        // empData.skills_preferences.disabled contains the list of disabled skill names
+        // A skill is enabled if it is NOT in the disabled list
+        const empDisabledSkills = new Set(empData.skills_preferences?.disabled || [])
         setAvailableSkills(
           (skillsData || []).map((s: any) => ({
             id: s.name,
             name: s.name,
             description: s.description || '',
             icon: 'wrench',
-            enabled: empSkillNames.has(s.name),
+            enabled: !empDisabledSkills.has(s.name),
           }))
         )
       })

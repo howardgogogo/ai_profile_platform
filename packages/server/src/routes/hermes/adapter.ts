@@ -349,7 +349,7 @@ mcpRoutes.get('/api/employees/:employeeId/skills', ctx => {
   ctx.body = { skills: [] }
 })
 
-mcpRoutes.post('/api/employees/:employeeId/skills', ctx => {
+mcpRoutes.post('/api/employees/:employeeId/skills', async ctx => {
   const { employeeId } = ctx.params
   const body = ctx.request.body as { skill_name: string; enabled?: boolean }
   if (!body.skill_name) {
@@ -358,30 +358,63 @@ mcpRoutes.post('/api/employees/:employeeId/skills', ctx => {
     return
   }
   try {
+    const config = await readProfileConfigAsync(employeeId)
+    if (!config.skills) config.skills = {}
+    if (!Array.isArray(config.skills.disabled)) config.skills.disabled = []
+    const disabled = config.skills.disabled as string[]
+    const idx = disabled.indexOf(body.skill_name)
     if (body.enabled !== false) {
-      const copied = copySkillToProfile(employeeId, body.skill_name)
-      if (!copied) {
-        ctx.status = 400
-        ctx.body = { error: `Skill "${body.skill_name}" not found in global skills directory` }
-        return
-      }
-      updateEmployeeSkills(employeeId, body.skill_name, true)
+      // Enable: remove from disabled list
+      if (idx !== -1) disabled.splice(idx, 1)
     } else {
-      removeSkillFromProfile(employeeId, body.skill_name)
-      updateEmployeeSkills(employeeId, body.skill_name, false)
+      // Disable: add to disabled list
+      if (idx === -1) disabled.push(body.skill_name)
     }
-    ctx.body = { message: 'Skill assigned successfully' }
+    await writeProfileConfigAsync(employeeId, config)
+
+    // Also update skills_preferences in employee.yaml so page reload reflects the change
+    const metadata = getEmployeeMetadata(employeeId) || { name: employeeId }
+    const prefs = metadata.skills_preferences || { enabled: [], disabled: [] }
+    if (body.enabled !== false) {
+      // Enable: add to enabled list, remove from disabled list
+      if (!prefs.enabled.includes(body.skill_name)) prefs.enabled.push(body.skill_name)
+      prefs.disabled = prefs.disabled.filter(s => s !== body.skill_name)
+    } else {
+      // Disable: remove from enabled list, add to disabled list
+      prefs.enabled = prefs.enabled.filter(s => s !== body.skill_name)
+      if (!prefs.disabled.includes(body.skill_name)) prefs.disabled.push(body.skill_name)
+    }
+    metadata.skills_preferences = prefs
+    saveEmployeeMetadata(employeeId, metadata)
+
+    ctx.body = { message: 'Skill updated successfully' }
   } catch (err: any) {
     ctx.status = 500
     ctx.body = { error: err.message }
   }
 })
 
-mcpRoutes.delete('/api/employees/:employeeId/skills/:skillName', ctx => {
+mcpRoutes.delete('/api/employees/:employeeId/skills/:skillName', async ctx => {
   const { employeeId, skillName } = ctx.params
   try {
-    removeSkillFromProfile(employeeId, skillName)
-    updateEmployeeSkills(employeeId, skillName, false)
+    const config = await readProfileConfigAsync(employeeId)
+    if (!config.skills) config.skills = {}
+    if (!Array.isArray(config.skills.disabled)) config.skills.disabled = []
+    const disabled = config.skills.disabled as string[]
+    if (!disabled.includes(skillName)) {
+      disabled.push(skillName)
+    }
+    await writeProfileConfigAsync(employeeId, config)
+
+    // Also update skills_preferences in employee.yaml so page reload reflects the change
+    const metadata = getEmployeeMetadata(employeeId) || { name: employeeId }
+    const prefs = metadata.skills_preferences || { enabled: [], disabled: [] }
+    // Remove from enabled list and add to disabled list
+    prefs.enabled = prefs.enabled.filter(s => s !== skillName)
+    if (!prefs.disabled.includes(skillName)) prefs.disabled.push(skillName)
+    metadata.skills_preferences = prefs
+    saveEmployeeMetadata(employeeId, metadata)
+
     ctx.body = { message: 'Skill removed successfully' }
   } catch (err: any) {
     ctx.status = 500

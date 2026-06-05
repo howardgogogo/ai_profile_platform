@@ -1,7 +1,11 @@
 import { execFile, spawn } from 'child_process'
-import { existsSync } from 'fs'
+import { existsSync, copyFileSync } from 'fs'
+import { homedir } from 'os'
+import { resolve, join } from 'path'
 import { promisify } from 'util'
 import { logger } from '../logger'
+
+const HERMES_BASE = resolve(homedir(), '.hermes')
 
 const execFileAsync = promisify(execFile)
 
@@ -369,7 +373,12 @@ export async function readLogs(
   since?: string,
 ): Promise<string> {
   const args = ['logs', logName, '-n', String(lines)]
-  if (level) args.push('--level', level)
+  if (level) {
+    // Normalize level names to what hermes CLI expects (WARNING not WARN, CRITICAL -> ERROR)
+    const levelMap: Record<string, string> = { 'WARN': 'WARNING', 'FATAL': 'ERROR', 'DEBUG': 'DEBUG', 'INFO': 'INFO', 'ERROR': 'ERROR' }
+    const normalizedLevel = levelMap[level] || level
+    args.push('--level', normalizedLevel)
+  }
   if (session) args.push('--session', session)
   if (since) args.push('--since', since)
 
@@ -495,6 +504,15 @@ export async function createProfile(name: string, _clone?: boolean): Promise<str
       timeout: 15000,
       ...execOpts,
     })
+
+    // Copy .env file from employee_template to new profile
+    const templateEnvPath = join(HERMES_BASE, 'profiles', 'employee_template', '.env')
+    const newEnvPath = join(HERMES_BASE, 'profiles', name, '.env')
+    if (existsSync(templateEnvPath)) {
+      copyFileSync(templateEnvPath, newEnvPath)
+      logger.info('Copied .env from employee_template to profile "%s"', name)
+    }
+
     return stdout || stderr
   } catch (err: any) {
     logger.error(err, 'Hermes CLI: profile create failed')
