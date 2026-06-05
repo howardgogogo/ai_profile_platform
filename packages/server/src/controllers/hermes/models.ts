@@ -363,15 +363,13 @@ export async function setConfigModel(ctx: any) {
         const cleanKey = poolKey.startsWith('custom:') ? poolKey.slice('custom:'.length) : poolKey
         validNames.add(cleanKey.trim().toLowerCase().replace(/ /g, '-'))
       }
-      // Only filter custom_providers when the request actually names at least
-      // one custom provider. Otherwise an empty/builtin-only payload would wipe
-      // the entire custom_providers list, including entries the client never
-      // asked to remove.
-      if (validNames.size > 0) {
-        config.custom_providers = (config.custom_providers as any[]).filter(
-          (cp: any) => cp?.name && validNames.has(cp.name.trim().toLowerCase().replace(/ /g, '-'))
-        )
-      }
+      // The client always sends the full set of custom providers it wants to
+      // keep (with deleted entries already removed), so an empty payload
+      // correctly means "delete all custom providers". Filtering unconditionally
+      // is the only way the last-remaining custom provider can be removed.
+      config.custom_providers = (config.custom_providers as any[]).filter(
+        (cp: any) => cp?.name && validNames.has(cp.name.trim().toLowerCase().replace(/ /g, '-'))
+      )
       for (const [poolKey, providerData] of Object.entries(providers)) {
         const p = providerData as any
         if (!p) continue
