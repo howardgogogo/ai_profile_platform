@@ -26,7 +26,7 @@ import {
   sendChatMessage,
   listSlashCommands,
   uploadFileToWorkspace,
-  getAccessToken,
+  isLoggedIn,
   listSessions,
   deleteSession,
   updateSessionTitle,
@@ -66,6 +66,11 @@ interface PendingFile {
   isImage: boolean
   previewUrl?: string
 }
+
+type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; name: string; path: string; media_type: string }
+  | { type: 'file'; name: string; path: string; media_type?: string }
 
 interface ConversationItem {
   id: string
@@ -178,7 +183,6 @@ function getUploadDir(agentId: string): string {
 function formatTime(isoOrTimestamp: string | number | null): string {
   if (!isoOrTimestamp) return ''
   const num = Number(isoOrTimestamp)
-  // Detect seconds vs milliseconds: seconds are 10 digits (~1.7e12), milliseconds are 13 digits (~1.7e15)
   const isSeconds = num > 1e9 && num < 1e13
   const d = isSeconds ? new Date(num * 1000) : new Date(isoOrTimestamp)
   if (isNaN(d.getTime())) return ''
@@ -773,34 +777,29 @@ export default function Chat() {
       const agentId = getAgentIdFromKey(activeSessionKey || activeSessionKeyRef.current!)
       const uploadDir = getUploadDir(agentId)
 
-      const uploadedPaths: string[] = []
+      // Build ContentBlock[] for files
+      const contentBlocks: ContentBlock[] = []
+      if (text) {
+        contentBlocks.push({ type: 'text', text })
+      }
       for (const pf of pendingFiles) {
         const result = await uploadFileToWorkspace(pf.file, uploadDir, agentId)
-        uploadedPaths.push(result.path)
+        if (pf.isImage) {
+          contentBlocks.push({ type: 'image', name: pf.name, path: result.path, media_type: pf.file.type })
+        } else {
+          contentBlocks.push({ type: 'file', name: pf.name, path: result.path, media_type: pf.file.type })
+        }
       }
 
-      let finalMessage = text
-      if (uploadedPaths.length > 0) {
-        const fileRefs = uploadedPaths
-          .map(p => `[附件：~/.openclaw/${p}]`)
-          .join('\n')
-        finalMessage = finalMessage
-          ? `${finalMessage}\n\n${fileRefs}`
-          : fileRefs
-      }
-
+      // Display: show text in message bubble (attachments shown separately)
       const displayParts: string[] = []
       if (text) displayParts.push(text)
-      if (uploadedPaths.length > 0) {
-        uploadedPaths.forEach(p => {
-          const name = p.split('/').pop() || p
-          displayParts.push(`📎 ${name}`)
-        })
-      }
 
-      const userMsg = {
+      const userMsg: typeof messages[0] = {
         role: 'user',
         content: displayParts.join('\n'),
+        displayContent: displayParts.join('\n'),
+        attachments: contentBlocks.filter(b => b.type === 'image' || b.type === 'file'),
         timestamp: new Date().toISOString(),
       }
       setMessages(prev => [...prev, userMsg])
@@ -820,7 +819,9 @@ export default function Chat() {
       if (sessionKey) {
         const agentId = getAgentIdFromKey(sessionKey)
         const profile = agentId === 'main' ? undefined : agentId
-        await sendChatMessage(sessionKey, finalMessage, profile)
+        // Send as ContentBlock[] with file/image references
+        const hasFiles = contentBlocks.some(b => b.type === 'image' || b.type === 'file')
+        await sendChatMessage(sessionKey, hasFiles ? contentBlocks : text, profile)
       }
     } catch (err: any) {
       const sessionKey = activeSessionKey || activeSessionKeyRef.current
@@ -834,8 +835,7 @@ export default function Chat() {
   const sseFinalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    const token = getAccessToken()
-    if (!token) return
+    if (!isLoggedIn()) return
 
     // Extract profile (employeeId) from active session for multi-gateway routing
     const agentId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : 'main'
@@ -1506,7 +1506,36 @@ export default function Chat() {
                           }`}
                         >
                           {msg.role === 'user' ? (
-                            <div className="text-sm whitespace-pre-wrap break-words">{msg.displayContent || msg.content}</div>
+                            <>
+                              {(msg.displayContent || msg.content).split('\n').map((line, li) => (
+                                <div key={li} className="text-sm whitespace-pre-wrap break-words">{line}</div>
+                              ))}
+                              {msg.attachments && msg.attachments.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  {msg.attachments.map((att, ai) => (
+                                    att.type === 'image' ? (
+                                      <img
+                                        key={ai}
+                                        src={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
+                                        alt={att.name}
+                                        className="max-w-[200px] max-h-[200px] rounded-lg object-cover cursor-pointer"
+                                        onClick={() => window.open(`/api/employee/download?path=${encodeURIComponent(att.path)}`, '_blank')}
+                                      />
+                                    ) : (
+                                      <a
+                                        key={ai}
+                                        href={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
+                                        download={att.name}
+                                        className="flex items-center gap-1.5 bg-white/10 rounded-lg px-2 py-1 hover:bg-white/20 transition-colors"
+                                      >
+                                        <FileText size={14} />
+                                        <span className="text-xs truncate max-w-[120px]">{att.name}</span>
+                                      </a>
+                                    )
+                                  ))}
+                                </div>
+                              )}
+                            </>
                           ) : (
                             <MarkdownContent content={msg.displayContent || msg.content} />
                           )}
@@ -1641,7 +1670,7 @@ export default function Chat() {
                   type="file"
                   multiple
                   onChange={handleFileSelect}
-                  className="hidden"
+                  className="sr-only"
                 />
                 <div className="relative flex-1">
                   {showSlashMenu && (
