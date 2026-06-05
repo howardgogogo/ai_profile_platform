@@ -34,6 +34,12 @@ setInterval(rotateIfNeeded, CHECK_INTERVAL)
 
 export const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
+  base: null,
+  timestamp: () => {
+    const d = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `,"time":"${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}"`
+  },
 }, pino.destination({
   dest: logFile,
   sync: true,

@@ -74,7 +74,10 @@ export async function bootstrap() {
   await syncAllHermesSessionsOnStartup()
   console.log('[bootstrap] Hermes session sync completed')
 
-  app.use(cors({ origin: config.corsOrigins }))
+  app.use(cors({
+    origin: config.corsOrigins,
+    credentials: true,
+  }))
   app.use(bodyParser())
   console.log('[bootstrap] cors + bodyParser registered')
 

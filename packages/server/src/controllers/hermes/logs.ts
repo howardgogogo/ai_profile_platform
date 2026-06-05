@@ -20,9 +20,17 @@ function parseLine(line: string): LogEntry {
     }
   } catch {}
   let match = line.match(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\s+(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(\S+?):\s(.*)$/)
-  if (match) { return { timestamp: match[1], level: match[2], logger: match[3], message: match[4], raw: line } }
+  if (match) {
+    const rawLevel = match[2]
+    const levelMap: Record<string, string> = { 'DEBUG': 'DEBUG', 'INFO': 'INFO', 'WARNING': 'WARN', 'ERROR': 'ERROR', 'CRITICAL': 'FATAL' }
+    return { timestamp: match[1], level: levelMap[rawLevel] || rawLevel, logger: match[3], message: match[4], raw: line }
+  }
   match = line.match(/^\[(\S+?)\]\s+\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\]\s+\[(DEBUG|INFO|WARNING|ERROR|CRITICAL)\]\s(.*)$/)
-  if (match) { return { timestamp: match[2], level: match[3], logger: match[1], message: match[4], raw: line } }
+  if (match) {
+    const rawLevel = match[3]
+    const levelMap: Record<string, string> = { 'DEBUG': 'DEBUG', 'INFO': 'INFO', 'WARNING': 'WARN', 'ERROR': 'ERROR', 'CRITICAL': 'FATAL' }
+    return { timestamp: match[2], level: levelMap[rawLevel] || rawLevel, logger: match[1], message: match[4], raw: line }
+  }
   return { timestamp: '', level: '', logger: '', message: line, raw: line }
 }
 
