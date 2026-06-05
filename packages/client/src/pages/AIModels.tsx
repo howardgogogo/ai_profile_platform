@@ -53,6 +53,7 @@ export default function AIModels() {
   const { showToast } = useToast()
   const [configuredModel, setConfiguredModel] = useState('')
   const [configuredProviders, setConfiguredProviders] = useState<Record<string, any>>({})
+  const [builtinProviders, setBuiltinProviders] = useState<Record<string, any>>({})
   const [availableModels, setAvailableModels] = useState<ModelChoice[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -77,6 +78,7 @@ export default function AIModels() {
       const result = await listModels()
       setConfiguredModel(result.configuredModel || '')
       setConfiguredProviders(result.configuredProviders || {})
+      setBuiltinProviders(result.builtinProviders || {})
       setAvailableModels(result.models || [])
     } catch (err: any) {
       showToast({ message: err?.message || '获取模型配置失败', type: 'error' })
@@ -113,11 +115,17 @@ export default function AIModels() {
 
     setSaving(true)
     try {
+      // editingProvider keeps the full key (e.g. "custom:deepseek") but the form
+      // shows the cleaned name without the "custom:" prefix. Always send the
+      // "custom:" prefix on the new key so the backend doesn't mistake a renamed
+      // custom provider for a builtin one (which would wipe the entry).
+      const cleanName = form.name.trim().replace(/^custom:/, '').trim()
+      const newKey = 'custom:' + cleanName
       const newProviders = { ...configuredProviders }
-      if (editingProvider && editingProvider !== form.name.trim()) {
+      if (editingProvider && editingProvider !== newKey) {
         delete newProviders[editingProvider]
       }
-      newProviders[form.name.trim()] = {
+      newProviders[newKey] = {
         baseUrl: form.baseUrl.trim() || undefined,
         api: form.api,
         apiKey: form.apiKey.trim() || undefined,
@@ -183,8 +191,11 @@ export default function AIModels() {
       const providerKey = normalizeProviderKey(defaultModel.provider)
       const existingProvider = providersForCards[providerKey] || {}
       const existingModels = Array.isArray(existingProvider.models) ? existingProvider.models : []
+      const builtinInfo = builtinProviders[providerKey]
       providersForCards[providerKey] = {
         ...existingProvider,
+        ...(builtinInfo?.base_url ? { base_url: builtinInfo.base_url } : {}),
+        ...(builtinInfo?.api_key ? { api_key: builtinInfo.api_key } : {}),
         models: existingModels.some((model: any) => model.id === defaultModel.id)
           ? existingModels
           : [...existingModels, { id: defaultModel.id, name: defaultModel.name || defaultModel.id }],
@@ -226,26 +237,31 @@ export default function AIModels() {
             const catalog = PROVIDER_CATALOG.find(p => p.id === name)
             return (
               <div key={name} className="rounded-2xl border border-border-subtle bg-bg-secondary p-6 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/10 transition-all">
-                <div className="flex items-start justify-between mb-5">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-bg-tertiary shadow-md text-xl">
+                <div className="flex items-start justify-between gap-3 mb-5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-bg-tertiary shadow-md text-xl">
                       {catalog?.icon || '⚙️'}
                     </div>
-                    <div>
-                      <h3 className="text-sm font-semibold text-text-primary">{catalog?.name || name}</h3>
-                      <p className="text-xs text-text-tertiary">{catalog ? CATEGORY_LABELS[catalog.category] : '自定义提供商'}</p>
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-semibold text-text-primary" title={catalog?.name || name}>{catalog?.name || name}</h3>
+                      <p className="truncate text-xs text-text-tertiary">{catalog ? CATEGORY_LABELS[catalog.category] : '自定义提供商'}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-shrink-0 items-center gap-1">
                     <button
                       onClick={() => {
                         setEditingProvider(name)
+                        const cleanName = name.startsWith('custom:') ? name.slice('custom:'.length) : name
                         setForm({
-                          name,
-                          baseUrl: provider.baseUrl || '',
+                          name: cleanName,
+                          baseUrl: provider.base_url || '',
                           api: provider.api || 'openai-completions',
-                          apiKey: '',
-                          models: provider.models?.length ? provider.models : [{ id: '', name: '' }],
+                          apiKey: provider.api_key || '',
+                          models: provider.model
+                            ? [{ id: provider.model, name: provider.model }]
+                            : (Array.isArray(provider.models) && provider.models.length
+                                ? provider.models
+                                : [{ id: '', name: '' }]),
                         })
                         setShowForm(true)
                       }}
