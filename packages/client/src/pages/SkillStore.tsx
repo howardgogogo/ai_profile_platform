@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { listSkills, toggleSkill, deleteSkill, uploadSkillZip, downloadSkillUrl, getAccessToken } from '../lib/api'
+import { listSkills, toggleSkill, deleteSkill, uploadSkillZip, downloadSkillUrl } from '../lib/api'
 import type { Skill } from '../lib/api'
 import { Zap, Loader2, Search, Download, Check, Upload, Trash2 } from 'lucide-react'
 
@@ -93,11 +93,8 @@ export default function SkillStore() {
 
   const handleDownload = async (name: string) => {
     const url = downloadSkillUrl(name)
-    const token = getAccessToken()
     try {
-      const res = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
+      const res = await fetch(url, { credentials: 'include' })
       if (!res.ok) throw new Error('Download failed')
       const blob = await res.blob()
       const a = document.createElement('a')

@@ -1,6 +1,6 @@
 import { Server, Socket, Namespace } from 'socket.io'
 import type { Server as HttpServer } from 'http'
-import { getToken } from '../../../services/auth'
+import { getToken, parseCookieHeader, SESSION_COOKIE } from '../../../services/auth'
 import { logger } from '../../../services/logger'
 import { getDb } from '../../../db'
 import { GC_ROOMS_TABLE, GC_MESSAGES_TABLE, GC_ROOM_AGENTS_TABLE, GC_CONTEXT_SNAPSHOTS_TABLE, GC_ROOM_MEMBERS_TABLE, GC_PENDING_SESSION_DELETES_TABLE, GC_SESSION_PROFILES_TABLE } from '../../../db/hermes/schemas'
@@ -585,7 +585,11 @@ export class GroupChatServer {
 
     private async authMiddleware(socket: Socket, next: (err?: Error) => void): Promise<void> {
         const authToken = await getToken()
-        const token = socket.handshake.auth.token || socket.handshake.query.token || ''
+        const headerToken = (socket.handshake.auth?.token as string | undefined)
+            || (socket.handshake.query?.token as string | undefined)
+            || ''
+        const cookieToken = parseCookieHeader(socket.handshake.headers?.cookie, SESSION_COOKIE) || ''
+        const token = cookieToken || headerToken
         if (authToken) {
             if (token !== authToken) {
                 return next(new Error('Unauthorized'))

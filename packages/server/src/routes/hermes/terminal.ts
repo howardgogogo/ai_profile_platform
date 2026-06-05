@@ -2,7 +2,7 @@ import { WebSocketServer } from 'ws'
 import type { Server as HttpServer } from 'http'
 import { accessSync, chmodSync, constants as fsConstants, existsSync } from 'fs'
 import { dirname, join } from 'path'
-import { getToken } from '../../services/auth'
+import { getToken, parseCookieHeader, SESSION_COOKIE } from '../../services/auth'
 import { logger } from '../../services/logger'
 
 let pty: any = null
@@ -128,7 +128,9 @@ export function setupTerminalWebSocket(httpServer: HttpServer) {
     // Auth check
     const authToken = await getToken()
     if (authToken) {
-      const token = url.searchParams.get('token') || ''
+      const queryToken = url.searchParams.get('token') || ''
+      const cookieToken = parseCookieHeader(req.headers.cookie, SESSION_COOKIE) || ''
+      const token = cookieToken || queryToken
       if (token !== authToken) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
         socket.destroy()

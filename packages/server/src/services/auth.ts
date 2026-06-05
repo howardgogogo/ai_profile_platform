@@ -7,8 +7,33 @@ import { validateAccessToken } from './auth-tokens'
 const APP_HOME = join(homedir(), '.hermes-web-ui')
 const TOKEN_FILE = join(APP_HOME, '.token')
 
+export const SESSION_COOKIE = 'hermes_session'
+export const SESSION_PRESENT_COOKIE = 'hermes_session_present'
+
 function generateToken(): string {
   return randomBytes(32).toString('hex')
+}
+
+/**
+ * Parse a single cookie value by name from a raw Cookie header string.
+ * Used by Socket.IO / raw WebSocket middlewares where Koa's ctx.cookies
+ * is not directly available — only the raw header is.
+ */
+export function parseCookieHeader(header: string | undefined, name: string): string | null {
+  if (!header) return null
+  for (const part of header.split(';')) {
+    const trimmed = part.trim()
+    const eq = trimmed.indexOf('=')
+    if (eq < 0) continue
+    if (trimmed.slice(0, eq) === name) {
+      try {
+        return decodeURIComponent(trimmed.slice(eq + 1))
+      } catch {
+        return trimmed.slice(eq + 1)
+      }
+    }
+  }
+  return null
 }
 
 /**
@@ -46,7 +71,7 @@ export async function getUserIdFromToken(authHeader: string): Promise<string | n
 }
 
 /**
- * Koa middleware: check Authorization header or query token.
+ * Koa middleware: check Authorization header, query token, or HttpOnly cookie.
  * Supports both legacy static token and new user access tokens.
  * No path whitelisting — applied globally after public routes.
  */
@@ -59,9 +84,10 @@ export function requireAuth(staticToken: string | null) {
     }
 
     const auth = ctx.headers.authorization || ''
-    const provided = auth.startsWith('Bearer ')
-      ? auth.slice(7)
-      : (ctx.query.token as string) || ''
+    const headerToken = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+    const queryToken = (ctx.query.token as string) || ''
+    const cookieToken = ctx.cookies.get(SESSION_COOKIE) || ''
+    const provided = cookieToken || headerToken || queryToken
 
     if (!provided) {
       const lowerPath = ctx.path.toLowerCase()

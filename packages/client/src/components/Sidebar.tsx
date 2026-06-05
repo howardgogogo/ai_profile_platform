@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { getMe, getAccessToken, changePassword, logout } from '../lib/api'
+import { getMe, changePassword, logout } from '../lib/api'
 import type { AuthUser } from '../lib/api'
 import Brand from './Brand'
 import {
@@ -80,7 +80,6 @@ export default function Sidebar({ collapsed = false }: SidebarProps) {
   console.log('[Sidebar] user:', JSON.stringify(user), 'isAdmin:', isAdmin)
 
   useEffect(() => {
-    console.log('[Sidebar] useEffect triggered, token:', getAccessToken()?.substring(0, 20) + '...')
     getMe()
       .then(u => {
         console.log('[Sidebar] getMe() success, user:', u)

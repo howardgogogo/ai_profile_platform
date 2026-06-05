@@ -44,8 +44,8 @@ export default function Login1() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f5f7fb] px-5 py-12 text-[#0f172a]">
-      <section className="w-full max-w-[560px] rounded-[24px] bg-white px-[52px] pb-[32px] pt-[54px] shadow-[0_22px_42px_rgba(15,23,42,0.16)] max-sm:px-7">
+    <main className="flex h-screen items-center justify-center bg-[#f5f7fb] px-5 text-[#0f172a]">
+      <section className="h-[calc(100vh-96px)] w-full max-w-[560px] overflow-y-auto rounded-[24px] bg-white px-[52px] pt-12 shadow-[0_22px_42px_rgba(15,23,42,0.16)] max-sm:px-7 max-sm:h-auto">
         <div className="flex flex-col items-center">
           <div className="flex h-[74px] w-[74px] items-center justify-center rounded-[18px] bg-gradient-to-br from-[#ff4b08] to-[#ff8a00] shadow-[0_16px_34px_rgba(255,106,0,0.22)]">
             <Monitor className="h-[39px] w-[39px] text-white" strokeWidth={2.4} />
@@ -63,6 +63,8 @@ export default function Login1() {
           <input
             id="login1-lan-id"
             type="text"
+            name="username"
+            autoComplete="username"
             value={lanId}
             onChange={(event) => setLanId(event.target.value)}
             placeholder="请输入 LAN ID"
@@ -77,6 +79,8 @@ export default function Login1() {
             <input
               id="login1-password"
               type={showPassword ? 'text' : 'password'}
+              name="password"
+              autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="请输入密码"

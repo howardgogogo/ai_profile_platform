@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Monitor, Plug, PlugZap, TerminalSquare, Trash2 } from 'lucide-react'
-import { getAccessToken } from '../lib/api'
+import { isLoggedIn } from '../lib/api'
 
 function base64UrlDecode(value: string): string {
   const base = value.replace(/-/g, '+').replace(/_/g, '/')
@@ -52,16 +52,18 @@ export default function TerminalPage() {
     if (connectingRef.current) return
     if (termWs && (termWs.readyState === WebSocket.OPEN || termWs.readyState === WebSocket.CONNECTING)) return
 
-    const token = getAccessToken()
-    if (!token) {
-      setError('未登录或 token 已失效')
+    if (!isLoggedIn()) {
+      setError('未登录或 session 已失效')
       return
     }
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const wsUrl = `${proto}://${window.location.host}/api/employee/terminal?token=${encodeURIComponent(token)}`
+    // Browser auto-attaches the HttpOnly session cookie on the WebSocket
+    // handshake (cookies are sent on ws:// and wss:// upgrades). No need
+    // to put the token in the query string.
+    const wsUrl = `${proto}://${window.location.host}/api/employee/terminal`
     const ws = new WebSocket(wsUrl)
-    const sessionKey = getTerminalSessionKey(token)
+    const sessionKey = getTerminalSessionKey('cookie-session')
     connectingRef.current = true
 
     ws.onopen = () => {

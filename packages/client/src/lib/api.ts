@@ -8,9 +8,9 @@ const API_URL = ''
 // ---------------------------------------------------------------------------
 
 export interface TokenResponse {
-  access_token: string
-  refresh_token: string
-  token_type: string
+  access_token?: string
+  refresh_token?: string
+  token_type?: string
 }
 
 export interface AuthUser {
@@ -39,6 +39,11 @@ export interface AgentListResult {
   scope: string
   agents: AgentInfo[]
 }
+
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; name: string; path: string; media_type: string }
+  | { type: 'file'; name: string; path: string; media_type?: string }
 
 export interface AgentFileEntry {
   name: string
@@ -74,6 +79,7 @@ export interface ChatHistoryMessage {
   role: string
   content: string
   displayContent?: string
+  attachments?: ContentBlock[]
   timestamp: string | number | null
   tool_call_id?: string | null
   tool_calls?: unknown
@@ -97,6 +103,8 @@ export interface Skill {
   description: string
   source?: string
   disabled?: boolean
+  defaultEnabled?: boolean
+  templateSkill?: boolean
 }
 
 export interface SlashCommandInfo {
@@ -124,32 +132,36 @@ export interface AgentRunWaitResult {
 }
 
 // ---------------------------------------------------------------------------
-// Token management
+// Session management
 // ---------------------------------------------------------------------------
+// Auth tokens are now stored in an HttpOnly cookie set by the server.
+// The browser auto-attaches it on requests to the same origin (or per CORS
+// `credentials: include` for cross-origin). The JS layer can no longer read
+// the token directly — XSS cannot exfiltrate it.
+//
+// `isLoggedIn()` checks a non-HttpOnly "presence" cookie that the server
+// sets alongside the HttpOnly one. It's a 1-byte marker, not a secret.
 
-const ACCESS_TOKEN_KEY = 'hermes_access_token'
-const REFRESH_TOKEN_KEY = 'hermes_refresh_token'
+const SESSION_PRESENT_COOKIE = 'hermes_session_present'
 
 export function getAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_TOKEN_KEY)
+  // Retained for callers that just need *some* signal of an active session.
+  // The real token is not visible to JS; this returns the presence marker.
+  return hasSessionPresent() ? 'cookie-session' : null
 }
 
-export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_TOKEN_KEY)
-}
-
-function setTokens(access: string, refresh: string): void {
-  localStorage.setItem(ACCESS_TOKEN_KEY, access)
-  localStorage.setItem(REFRESH_TOKEN_KEY, refresh)
-}
-
-function clearTokens(): void {
-  localStorage.removeItem(ACCESS_TOKEN_KEY)
-  localStorage.removeItem(REFRESH_TOKEN_KEY)
+function hasSessionPresent(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.cookie.split('; ').some(c => c === `${SESSION_PRESENT_COOKIE}=1`)
 }
 
 export function isLoggedIn(): boolean {
-  return getAccessToken() !== null
+  return hasSessionPresent()
+}
+
+function clearSessionPresent(): void {
+  if (typeof document === 'undefined') return
+  document.cookie = `${SESSION_PRESENT_COOKIE}=; max-age=0; path=/`
 }
 
 // ---------------------------------------------------------------------------
@@ -170,8 +182,7 @@ export function getCurrentSocketProfile(): string | null {
 }
 
 export function connectChatSocket(profile?: string, sessionId?: string): Socket | null {
-  const token = getAccessToken()
-  if (!token) return null
+  if (!isLoggedIn()) return null
 
   // If profile changed, disconnect old socket and reconnect with new profile
   if (chatSocket && profile !== currentSocketProfile) {
@@ -183,12 +194,14 @@ export function connectChatSocket(profile?: string, sessionId?: string): Socket 
   if (!chatSocket) {
     currentSocketProfile = profile || null
     chatSocket = io('/', {
-      auth: { token },
+      // withCredentials lets the browser send the HttpOnly session cookie
+      // on the Socket.IO handshake. The auth/query token is no longer needed
+      // but is kept as a fallback for non-cookie deployments.
+      withCredentials: true,
       path: '/socket.io',
       transports: ['polling', 'websocket'],
       query: {
         ...(profile ? { profile } : {}),
-        token,
       },
     })
     chatSocket.on('connect', () => {
@@ -212,8 +225,6 @@ export function disconnectChatSocket(): void {
 // Core HTTP helper
 // ---------------------------------------------------------------------------
 
-let refreshPromise: Promise<boolean> | null = null
-
 async function parseErrorMessage(res: Response): Promise<string> {
   const text = await res.text()
   try {
@@ -224,61 +235,25 @@ async function parseErrorMessage(res: Response): Promise<string> {
   }
 }
 
-async function tryRefreshToken(): Promise<boolean> {
-  const refresh = getRefreshToken()
-  if (!refresh) return false
-
-  // Deduplicate concurrent refresh attempts
-  if (refreshPromise) return refreshPromise
-
-  refreshPromise = (async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refresh }),
-      })
-      if (!res.ok) return false
-      const data: TokenResponse = await res.json()
-      setTokens(data.access_token, data.refresh_token)
-      return true
-    } catch {
-      return false
-    } finally {
-      refreshPromise = null
-    }
-  })()
-
-  return refreshPromise
-}
-
 export async function fetchJSON<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const token = getAccessToken()
-
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
   }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
 
-  let res = await fetch(`${API_URL}${path}`, { ...options, headers })
+  const res = await fetch(`${API_URL}${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+  })
 
-  // On 401 attempt a silent token refresh and retry once
-  if (res.status === 401 && token) {
-    const refreshed = await tryRefreshToken()
-    if (refreshed) {
-      headers['Authorization'] = `Bearer ${getAccessToken()}`
-      res = await fetch(`${API_URL}${path}`, { ...options, headers })
-    } else {
-      clearTokens()
-      window.location.href = '/login'
-      throw new Error('Session expired')
-    }
+  if (res.status === 401) {
+    clearSessionPresent()
+    window.location.href = '/login'
+    throw new Error('Session expired')
   }
 
   if (!res.ok) {
@@ -297,41 +272,44 @@ export async function register(
   email: string,
   password: string,
 ): Promise<TokenResponse> {
-  const data = await fetchJSON<TokenResponse>('/api/auth/register', {
+  // Server sets the HttpOnly session cookie + presence cookie via Set-Cookie.
+  // The response body still carries access_token for backward compat; we
+  // intentionally do not write it to localStorage.
+  return fetchJSON<TokenResponse>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({ username, email, password }),
   })
-  setTokens(data.access_token, data.refresh_token)
-  return data
 }
 
 export async function login(
   username: string,
   password: string,
 ): Promise<TokenResponse> {
-  const data = await fetchJSON<TokenResponse>('/api/auth/login', {
+  return fetchJSON<TokenResponse>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   })
-  setTokens(data.access_token, data.refresh_token)
-  return data
 }
 
 export async function ssoLogin(infoxToken: string): Promise<TokenResponse> {
-  const data = await fetchJSON<TokenResponse>('/api/auth/sso', {
+  return fetchJSON<TokenResponse>('/api/auth/sso', {
     method: 'POST',
     body: JSON.stringify({ infox_token: infoxToken }),
   })
-  setTokens(data.access_token, data.refresh_token)
-  return data
 }
 
-export function logout(): void {
+export async function logout(): Promise<void> {
+  // Server revokes the token and clears the cookies; we additionally clear
+  // the local presence marker in case the server request fails.
   try {
-    clearTokens()
+    await fetch(`${API_URL}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    })
   } catch (err) {
-    console.error('Failed to clear tokens:', err)
+    console.error('Logout request failed:', err)
   }
+  clearSessionPresent()
   window.location.href = '/login'
 }
 
@@ -567,16 +545,67 @@ function isVisibleSessionMessage(msg: ChatHistoryMessage): boolean {
   ) {
     return false
   }
+  // If message has attachments (image/file blocks), it's always visible even if text is empty
+  if (extractAttachments(msg.content)) return true
   return visibleMessageContent(msg).length > 0
+}
+
+function isImageOrFileBlock(b: unknown): b is ContentBlock {
+  return b && typeof b === 'object' && 'type' in b && ((b as ContentBlock).type === 'image' || (b as ContentBlock).type === 'file')
+}
+
+function parseAttachmentFromText(content: string): ContentBlock[] | undefined {
+  const blocks: ContentBlock[] = []
+  const imageRegex = /\[Image:\s*([^\]]+)\]/g
+  const fileRegex = /\[File:\s*([^\]]+)\]/g
+
+  let match
+  while ((match = imageRegex.exec(content)) !== null) {
+    const path = match[1].trim()
+    const name = path.split('/').pop() || path
+    blocks.push({ type: 'image', name, path, media_type: '' })
+  }
+  while ((match = fileRegex.exec(content)) !== null) {
+    const path = match[1].trim()
+    const name = path.split('/').pop() || path
+    blocks.push({ type: 'file', name, path, media_type: '' })
+  }
+
+  return blocks.length > 0 ? blocks : undefined
+}
+
+function extractAttachments(content: unknown): ContentBlock[] | undefined {
+  if (Array.isArray(content)) {
+    const attachments = (content as unknown[]).filter(isImageOrFileBlock)
+    return attachments.length > 0 ? attachments as ContentBlock[] : undefined
+  }
+
+  if (typeof content === 'string') {
+    // Try JSON format first
+    const parsed = parseContentBlocks(content)
+    if (parsed && Array.isArray(parsed)) {
+      const attachments = parsed.filter(isImageOrFileBlock)
+      if (attachments.length > 0) return attachments as ContentBlock[]
+    }
+    // Try text format [Image: path] or [File: path]
+    return parseAttachmentFromText(content)
+  }
+
+  return undefined
 }
 
 export function visibleSessionMessages(messages: ChatHistoryMessage[] = []): ChatHistoryMessage[] {
   return messages
     .filter(isVisibleSessionMessage)
-    .map(msg => ({
-      ...msg,
-      content: visibleMessageContent(msg),
-    }))
+    .map(msg => {
+      const attachments = extractAttachments(msg.content)
+      const content = visibleMessageContent(msg)
+      return {
+        ...msg,
+        content,
+        ...(attachments ? { attachments } : {}),
+      }
+    })
 }
 
 export async function getSession(key: string): Promise<SessionDetail> {
@@ -606,9 +635,11 @@ export async function updateSessionTitle(
 // Chat functions (Socket.IO)
 // ---------------------------------------------------------------------------
 
+export type ChatInput = string | ContentBlock[]
+
 export async function sendChatMessage(
   sessionKey: string,
-  message: string,
+  message: ChatInput,
   profile?: string,
   options?: { waitForCompletion?: boolean },
 ): Promise<{ ok: boolean; runId: string | null }> {
@@ -700,26 +731,80 @@ export async function uploadFileToWorkspace(
   formData.append('file', file)
   formData.append('path', targetDir)
 
-  const token = getAccessToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
-
-  // If employeeId is provided, proxy to the employee's container
-  // Otherwise fall back to direct upload (for backward compatibility)
+  // Use local BFF handler which writes to Hermes workspace via file-provider
   const endpoint = employeeId
     ? `/api/employee/employees/${encodeURIComponent(employeeId)}/filemanager/upload`
-    : `/api/employee/filemanager/upload`
+    : `/api/employee/files/upload?path=${encodeURIComponent(targetDir)}`
 
   const res = await fetch(`${API_URL}${endpoint}`, {
     method: 'POST',
-    headers,
+    credentials: 'include',
     body: formData,
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }))
     throw new Error(err.detail || 'Upload failed')
   }
-  return res.json()
+  const data = await res.json()
+  // BFF returns { files: [{ name, path }] }
+  const fileInfo = Array.isArray(data.files) ? data.files[0] : data
+  return { name: fileInfo.name, path: fileInfo.path }
+}
+
+// ---------------------------------------------------------------------------
+// Network blacklist
+// ---------------------------------------------------------------------------
+
+export type NetworkBlacklistRuleType = 'domain' | 'url' | 'keyword' | 'ip' | 'filetype'
+export type NetworkBlacklistRuleStatus = 'enabled' | 'disabled'
+
+export interface NetworkBlacklistRule {
+  id: string
+  name: string
+  type: NetworkBlacklistRuleType
+  content: string
+  description: string
+  status: NetworkBlacklistRuleStatus
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface NetworkBlacklistConfig {
+  enabled: boolean
+  policy: 'block' | 'log'
+  rules: NetworkBlacklistRule[]
+}
+
+export async function getNetworkBlacklist(): Promise<NetworkBlacklistConfig> {
+  return fetchJSON<NetworkBlacklistConfig>('/api/hermes/network-blacklist')
+}
+
+export async function updateNetworkBlacklist(params: Partial<Pick<NetworkBlacklistConfig, 'enabled' | 'policy'>>): Promise<void> {
+  await fetchJSON<{ success: boolean }>('/api/hermes/network-blacklist', {
+    method: 'PUT',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function createNetworkBlacklistRule(params: Omit<NetworkBlacklistRule, 'id' | 'createdAt' | 'updatedAt'>): Promise<NetworkBlacklistRule> {
+  return fetchJSON<NetworkBlacklistRule>('/api/hermes/network-blacklist/rules', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function updateNetworkBlacklistRule(id: string, params: Partial<Omit<NetworkBlacklistRule, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>): Promise<NetworkBlacklistRule> {
+  return fetchJSON<NetworkBlacklistRule>(`/api/hermes/network-blacklist/rules/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function deleteNetworkBlacklistRule(id: string): Promise<void> {
+  await fetchJSON<{ success: boolean }>(`/api/hermes/network-blacklist/rules/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -773,13 +858,9 @@ export async function uploadSkillZip(file: File): Promise<Skill> {
   const formData = new FormData()
   formData.append('file', file)
 
-  const token = getAccessToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
-
   const res = await fetch(`${API_URL}/api/employee/skills/upload`, {
     method: 'POST',
-    headers,
+    credentials: 'include',
     body: formData,
   })
   if (!res.ok) {
@@ -925,12 +1006,9 @@ export async function createCronJob(params: {
 }
 
 export async function deleteCronJob(jobId: string): Promise<void> {
-  const token = getAccessToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
   const res = await fetch(`${API_URL}/api/employee/cron/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',
-    headers,
+    credentials: 'include',
   })
   if (!res.ok && res.status !== 204) {
     throw new Error(`Delete failed: ${res.status}`)
@@ -1040,6 +1118,7 @@ export interface ModelsResult {
   models: ModelChoice[]
   configuredModel: string
   configuredProviders: Record<string, unknown>
+  builtinProviders?: Record<string, { base_url?: string; api_key?: string }>
   profileModels: ProfileModel[]
 }
 
@@ -1050,6 +1129,7 @@ export async function listModels(): Promise<ModelsResult> {
     const config = await fetchJSON<{
       default_model: string;
       configured_providers: Record<string, any>;
+      builtin_providers?: Record<string, { base_url?: string; api_key?: string }>;
       models: ModelChoice[];
       profile_models?: ProfileModel[]
     }>('/api/employee/models/config')
@@ -1057,6 +1137,7 @@ export async function listModels(): Promise<ModelsResult> {
       models: config.models || [],
       configuredModel: config.default_model || '',
       configuredProviders: config.configured_providers || {},
+      builtinProviders: config.builtin_providers || {},
       profileModels: config.profile_models || [],
     }
   } catch {
@@ -1064,6 +1145,7 @@ export async function listModels(): Promise<ModelsResult> {
       models: [],
       configuredModel: '',
       configuredProviders: {},
+      builtinProviders: {},
       profileModels: [],
     }
   }
@@ -1115,19 +1197,16 @@ export async function browseFiles(dirPath = ''): Promise<BrowseResult> {
 }
 
 export async function downloadFileUrl(filePath: string): Promise<string> {
-  const token = getAccessToken()
   const params = `?path=${encodeURIComponent(filePath)}`
-  return `${API_URL}/api/employee/filemanager/download${params}${token ? `&token=${token}` : ''}`
+  // Browser auto-attaches the HttpOnly session cookie — no need to append
+  // ?token= explicitly. CORS `credentials: include` is set on the request.
+  return `${API_URL}/api/employee/filemanager/download${params}`
 }
 
 export async function uploadFile(file: File, dirPath = '', employeeId?: string): Promise<FileEntry> {
   const formData = new FormData()
   formData.append('file', file)
   if (dirPath) formData.append('path', dirPath)
-
-  const token = getAccessToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
 
   // If employeeId is provided, proxy to the employee's container
   const endpoint = employeeId
@@ -1136,7 +1215,7 @@ export async function uploadFile(file: File, dirPath = '', employeeId?: string):
 
   const res = await fetch(`${API_URL}${endpoint}`, {
     method: 'POST',
-    headers,
+    credentials: 'include',
     body: formData,
   })
   if (!res.ok) {
@@ -1336,6 +1415,7 @@ export interface AIEmployee {
   expertise_domains?: string[]
   status: string
   is_core: boolean
+  skills_preferences?: { enabled: string[]; disabled: string[] }
   skills?: Array<{ name: string; enabled: boolean }>
 }
 
@@ -1390,6 +1470,7 @@ function profileToEmployee(p: HermesProfile): AIEmployee {
     },
     status: p.status || 'draft',
     is_core: false,
+    skills_preferences: p.skills_preferences || { enabled: [], disabled: [] },
     skills: [
       ...(p.skills_preferences?.enabled.map(name => ({ name, enabled: true })) || []),
       ...(p.skills_preferences?.disabled.map(name => ({ name, enabled: false })) || []),

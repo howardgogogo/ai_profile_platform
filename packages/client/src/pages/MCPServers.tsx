@@ -56,11 +56,8 @@ export default function MCPServers() {
     if (showLoader) setLoading(true)
     setError('')
     try {
-      const token = localStorage.getItem('hermes_access_token')
       const res = await fetch('/api/mcp/servers', {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
+        credentials: 'include',
       })
       if (!res.ok) throw new Error('获取 MCP 服务器列表失败')
       const data = await res.json()
@@ -87,10 +84,9 @@ export default function MCPServers() {
     setTestResult(prev => ({ ...prev, [server.id]: { ok: false, message: '测试中...' } }))
 
     try {
-      const token = localStorage.getItem('hermes_access_token')
       const res = await fetch(`/api/mcp/servers/${encodeURIComponent(server.id)}/test`, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
+        credentials: 'include',
       })
       const data = await res.json()
       setTestResult(prev => ({ ...prev, [server.id]: { ok: res.ok && data.ok, message: data.message || (res.ok ? '连接成功' : '连接失败') } }))
@@ -107,9 +103,8 @@ export default function MCPServers() {
     setLoadingUsage(true)
 
     try {
-      const token = localStorage.getItem('hermes_access_token')
       const res = await fetch('/api/employee/employees', {
-        headers: { 'Authorization': `Bearer ${token}` },
+        credentials: 'include',
       })
       if (res.ok) {
         const data = await res.json()
@@ -158,7 +153,6 @@ export default function MCPServers() {
     setError('')
 
     try {
-      const token = localStorage.getItem('hermes_access_token')
       const url = editingServer
         ? `/api/mcp/servers/${encodeURIComponent(editingServer.id)}`
         : '/api/mcp/servers'
@@ -167,9 +161,9 @@ export default function MCPServers() {
 
       const res = await fetch(url, {
         method,
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
         },
         body: JSON.stringify(formData),
       })
@@ -195,12 +189,9 @@ export default function MCPServers() {
     setError('')
 
     try {
-      const token = localStorage.getItem('hermes_access_token')
       const res = await fetch(`/api/mcp/servers/${encodeURIComponent(deleteTarget)}`, {
         method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
+        credentials: 'include',
       })
 
       if (!res.ok) throw new Error('删除失败')
@@ -220,11 +211,9 @@ export default function MCPServers() {
     setLoadingBindings(true)
 
     try {
-      const token = localStorage.getItem('hermes_access_token')
-
       // Fetch all employees with their MCP services
       const employeesRes = await fetch('/api/employee/employees', {
-        headers: { 'Authorization': `Bearer ${token}` },
+        credentials: 'include',
       })
       if (employeesRes.ok) {
         const employeesData = await employeesRes.json()
@@ -247,7 +236,6 @@ export default function MCPServers() {
   const toggleEmployeeBinding = async (employeeName: string) => {
     if (!selectedServer) return
 
-    const token = localStorage.getItem('hermes_access_token')
     const hasServer = (employeeMcpMap[employeeName] || []).includes(selectedServer.name)
 
     try {
@@ -257,7 +245,7 @@ export default function MCPServers() {
           `/api/mcp/employees/${employeeName}/bindings/${selectedServer.name}`,
           {
             method: 'DELETE',
-            headers: { 'Authorization': `Bearer ${token}` },
+            credentials: 'include',
           }
         )
         if (!res.ok) throw new Error('取消绑定失败')
@@ -269,9 +257,9 @@ export default function MCPServers() {
         // Create binding
         const res = await fetch(`/api/mcp/employees/${employeeName}/bindings`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
           },
           body: JSON.stringify({ server_id: selectedServer.name }),
         })

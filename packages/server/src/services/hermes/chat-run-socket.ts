@@ -202,9 +202,13 @@ export class ChatRunSocket {
   // --- Auth middleware ---
 
   private async authMiddleware(socket: Socket, next: (err?: Error) => void) {
-    const token = (socket.handshake.auth?.token as string | undefined) || (socket.handshake.query?.token as string | undefined)
+    const headerToken = (socket.handshake.auth?.token as string | undefined)
+      || (socket.handshake.query?.token as string | undefined)
+    const cookieHeader = socket.handshake.headers?.cookie
+    const { getToken, getUserIdFromToken, parseCookieHeader, SESSION_COOKIE } = await import('../auth')
+    const cookieToken = parseCookieHeader(cookieHeader, SESSION_COOKIE) || undefined
+    const token = cookieToken || headerToken
     if (!process.env.AUTH_DISABLED && process.env.AUTH_DISABLED !== '1') {
-      const { getToken } = await import('../auth')
       const serverToken = await getToken()
 
       // First check static server token
@@ -214,7 +218,6 @@ export class ChatRunSocket {
 
       // Also accept user API key (Bearer token validation)
       if (token) {
-        const { getUserIdFromToken } = await import('../auth')
         const userId = await getUserIdFromToken(`Bearer ${token}`)
         if (userId) {
           socket.data.userId = userId

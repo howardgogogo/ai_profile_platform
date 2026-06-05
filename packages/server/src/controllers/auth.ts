@@ -1,6 +1,37 @@
 import type { Context } from 'koa'
 import { registerUser, verifyLogin, getUserById, changeUserPassword, hasUsers } from '../services/credentials'
-import { createAccessToken, validateAccessToken, revokeAccessToken } from '../services/auth-tokens'
+import { createAccessToken, revokeAccessToken } from '../services/auth-tokens'
+import { SESSION_COOKIE, SESSION_PRESENT_COOKIE } from '../services/auth'
+import { config } from '../config'
+import { authenticate } from 'ldap-authentication'
+
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+function getCookieOptions() {
+  const isProd = process.env.NODE_ENV === 'production'
+  return {
+    maxAge: SESSION_MAX_AGE_MS,
+    path: '/',
+    sameSite: 'lax' as const,
+    secure: isProd,
+  }
+}
+
+/**
+ * Issue the HttpOnly session cookie and a non-HttpOnly "presence" cookie.
+ * The presence cookie is a 1-byte marker used by the client isLoggedIn() check;
+ * the real token never leaves the HttpOnly cookie.
+ */
+function setSessionCookies(ctx: Context, token: string): void {
+  const opts = getCookieOptions()
+  ctx.cookies.set(SESSION_COOKIE, token, { ...opts, httpOnly: true })
+  ctx.cookies.set(SESSION_PRESENT_COOKIE, '1', { ...opts, httpOnly: false })
+}
+
+function clearSessionCookies(ctx: Context): void {
+  ctx.cookies.set(SESSION_COOKIE, '', { maxAge: 0, path: '/' })
+  ctx.cookies.set(SESSION_PRESENT_COOKIE, '', { maxAge: 0, path: '/' })
+}
 
 /**
  * Extract Bearer token from Authorization header.
@@ -9,6 +40,14 @@ function getBearerToken(ctx: Context): string | null {
   const auth = ctx.headers.authorization || ''
   if (!auth.startsWith('Bearer ')) return null
   return auth.slice(7)
+}
+
+/**
+ * Build UPN (User Principal Name) from username.
+ */
+function buildUpn(username: string, upnDomain: string): string {
+  if (username.includes('@')) return username
+  return `${username}@${upnDomain}`
 }
 
 /**
@@ -39,6 +78,7 @@ export async function register(ctx: Context) {
   try {
     const user = await registerUser(username, email, password)
     const token = await createAccessToken(user.id)
+    setSessionCookies(ctx, token)
     ctx.body = {
       user: { id: user.id, username: user.username, email: user.email, created_at: user.created_at },
       access_token: token,
@@ -52,6 +92,7 @@ export async function register(ctx: Context) {
 /**
  * POST /api/auth/login
  * Authenticate with username/email + password (public).
+ * Supports LDAP authentication when enabled, falls back to local credentials.
  */
 export async function login(ctx: Context) {
   const { username, password } = ctx.request.body as { username?: string; password?: string }
@@ -62,6 +103,41 @@ export async function login(ctx: Context) {
     return
   }
 
+  // Try LDAP authentication first if enabled
+  if (config.ldap.enabled) {
+    try {
+      await authenticate({
+        ldapOpts: {
+          url: config.ldap.url,
+        },
+        userDn: buildUpn(username, config.ldap.upnDomain),
+        userPassword: password,
+      })
+
+      // LDAP authentication successful
+      const isAdmin = config.adminList.includes(username)
+      const role = isAdmin ? 'admin' : 'user'
+      const token = await createAccessToken(`ldap:${username}`)
+      setSessionCookies(ctx, token)
+
+      ctx.body = {
+        user: {
+          id: `ldap:${username}`,
+          username: username,
+          email: '',
+          role: role,
+          created_at: Date.now(),
+        },
+        access_token: token,
+      }
+      return
+    } catch (ldapErr) {
+      console.error('LDAP authentication failed, falling back to local credentials:', ldapErr)
+      // LDAP failed, fall through to local credentials check
+    }
+  }
+
+  // Fall back to local credentials
   const userId = await verifyLogin(username, password)
   if (!userId) {
     ctx.status = 401
@@ -77,6 +153,7 @@ export async function login(ctx: Context) {
   }
 
   const token = await createAccessToken(userId)
+  setSessionCookies(ctx, token)
   ctx.body = {
     user: { id: user.id, username: user.username, email: user.email, role: user.role || 'user', created_at: user.created_at },
     access_token: token,
@@ -88,17 +165,26 @@ export async function login(ctx: Context) {
  * Get current user info (protected).
  */
 export async function getMe(ctx: Context) {
-  const token = getBearerToken(ctx)
-  if (!token) {
+  const userId = ctx.state.userId as string | undefined
+  if (!userId) {
     ctx.status = 401
     ctx.body = { error: 'Unauthorized' }
     return
   }
 
-  const userId = await validateAccessToken(token)
-  if (!userId) {
-    ctx.status = 401
-    ctx.body = { error: 'Invalid or expired token' }
+  // Handle LDAP users
+  if (userId.startsWith('ldap:')) {
+    const username = userId.slice(5)
+    const isAdmin = config.adminList.includes(username)
+    ctx.body = {
+      user: {
+        id: userId,
+        username: username,
+        email: '',
+        role: isAdmin ? 'admin' : 'user',
+        created_at: Date.now(),
+      },
+    }
     return
   }
 
@@ -119,10 +205,11 @@ export async function getMe(ctx: Context) {
  * Revoke current token (protected).
  */
 export async function logout(ctx: Context) {
-  const token = getBearerToken(ctx)
+  const token = ctx.cookies.get(SESSION_COOKIE) || getBearerToken(ctx)
   if (token) {
     await revokeAccessToken(token)
   }
+  clearSessionCookies(ctx)
   ctx.body = { success: true }
 }
 
@@ -131,17 +218,10 @@ export async function logout(ctx: Context) {
  * Change password (protected).
  */
 export async function changePassword(ctx: Context) {
-  const token = getBearerToken(ctx)
-  if (!token) {
-    ctx.status = 401
-    ctx.body = { error: 'Unauthorized' }
-    return
-  }
-
-  const userId = await validateAccessToken(token)
+  const userId = ctx.state.userId as string | undefined
   if (!userId) {
     ctx.status = 401
-    ctx.body = { error: 'Invalid or expired token' }
+    ctx.body = { error: 'Unauthorized' }
     return
   }
 

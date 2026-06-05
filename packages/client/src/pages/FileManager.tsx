@@ -75,11 +75,9 @@ export default function FileManager() {
   }
 
   const handleDownload = async (entry: FileEntry) => {
-    const token = localStorage.getItem('openclaw_access_token')
     const url = `/api/openclaw/filemanager/download?path=${encodeURIComponent(entry.path)}`
     const headers: Record<string, string> = {}
-    if (token) headers['Authorization'] = `Bearer ${token}`
-    const res = await fetch(url, { headers })
+    const res = await fetch(url, { headers, credentials: 'include' })
     if (!res.ok) return
     const blob = await res.blob()
     const blobUrl = URL.createObjectURL(blob)

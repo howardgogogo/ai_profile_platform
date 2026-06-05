@@ -25,11 +25,19 @@ async function loadAuth(overrides: Partial<FsMocks> & { home?: string } = {}) {
   }
 }
 
-function createMockCtx(path: string, headers: Record<string, string> = {}, query: Record<string, string> = {}) {
+function createMockCtx(
+  path: string,
+  headers: Record<string, string> = {},
+  query: Record<string, string> = {},
+  cookies: Record<string, string> = {},
+) {
   return {
     path,
     headers,
     query,
+    cookies: {
+      get: (name: string) => cookies[name],
+    },
     status: 200,
     body: null,
     set: vi.fn(),
@@ -101,6 +109,30 @@ describe('Auth Service', () => {
         expect.stringMatching(/^[a-f0-9]{64}\n$/),
         { mode: 0o600 },
       )
+    })
+  })
+
+  describe('parseCookieHeader', () => {
+    it('returns null for empty/undefined input', async () => {
+      const { parseCookieHeader } = await loadAuth()
+      expect(parseCookieHeader(undefined, 'hermes_session')).toBeNull()
+      expect(parseCookieHeader('', 'hermes_session')).toBeNull()
+    })
+
+    it('parses a single cookie value', async () => {
+      const { parseCookieHeader } = await loadAuth()
+      expect(parseCookieHeader('hermes_session=abc123', 'hermes_session')).toBe('abc123')
+    })
+
+    it('parses the named cookie from a multi-cookie header', async () => {
+      const { parseCookieHeader } = await loadAuth()
+      const header = 'foo=1; hermes_session=token-value; bar=2'
+      expect(parseCookieHeader(header, 'hermes_session')).toBe('token-value')
+    })
+
+    it('decodes percent-encoded values', async () => {
+      const { parseCookieHeader } = await loadAuth()
+      expect(parseCookieHeader('hermes_session=hello%20world', 'hermes_session')).toBe('hello world')
     })
   })
 
@@ -209,6 +241,55 @@ describe('Auth Service', () => {
       await middleware(ctx, next)
 
       expect(next).toHaveBeenCalledOnce()
+    })
+
+    it('allows request with the correct session cookie', async () => {
+      const { requireAuth } = await loadAuth()
+      const middleware = requireAuth('secret')
+      const ctx = createMockCtx(
+        '/api/hermes/sessions',
+        {},
+        {},
+        { hermes_session: 'secret' },
+      )
+      const next = vi.fn(async () => {})
+
+      await middleware(ctx, next)
+
+      expect(next).toHaveBeenCalledOnce()
+    })
+
+    it('prefers cookie token over header when both are present', async () => {
+      const { requireAuth } = await loadAuth()
+      const middleware = requireAuth('secret')
+      const ctx = createMockCtx(
+        '/api/hermes/sessions',
+        { authorization: 'Bearer wrong' },
+        {},
+        { hermes_session: 'secret' },
+      )
+      const next = vi.fn(async () => {})
+
+      await middleware(ctx, next)
+
+      expect(next).toHaveBeenCalledOnce()
+    })
+
+    it('rejects request with a stale session cookie (falls through to 401)', async () => {
+      const { requireAuth } = await loadAuth()
+      const middleware = requireAuth('secret')
+      const ctx = createMockCtx(
+        '/api/hermes/sessions',
+        {},
+        {},
+        { hermes_session: 'old-stale-value' },
+      )
+      const next = vi.fn(async () => {})
+
+      await middleware(ctx, next)
+
+      expect(ctx.status).toBe(401)
+      expect(next).not.toHaveBeenCalled()
     })
 
     it('returns 401 JSON on auth failure', async () => {
