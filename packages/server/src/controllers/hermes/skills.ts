@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'fs/promises'
-import { join, resolve } from 'path'
+import { join, resolve, basename } from 'path'
 import { createHash } from 'crypto'
 import { execSync } from 'child_process'
 import { createReadStream, createWriteStream, writeFileSync, mkdirSync } from 'fs'
@@ -117,54 +117,73 @@ async function scanSkillsDir(skillsDir: string, bundledManifest: Map<string, str
     const subEntries = await readdir(catDir, { withFileTypes: true })
     const subDirs = subEntries.filter(se => se.isDirectory())
 
-    // Priority: SKILL.md at top level → flat skill (only if not also a category)
-    //           DESCRIPTION.md or subdirs (without SKILL.md) → category
-    if (hasSkillMd && !(!!hasDesc || subDirs.length > 0)) {
-      // Flat skill: has SKILL.md at the top level (two-level pattern)
-      // Could also have subdirectories (references/, scripts/, etc.)
+    // Priority: SKILL.md at top level → skill (independent of whether it has subdirs)
+    //           subdirs with SKILL.md inside (and no SKILL.md at top level) → category
+    //           DESCRIPTION.md only → category
+    if (hasSkillMd) {
+      // This directory IS a skill, regardless of subdirs (dogfood has references/, templates/)
       flatSkills.push({
         name: dirName,
         skillMd: hasSkillMd,
         source: getSkillSource(dirName, bundledManifest, hubNames),
       })
     } else if (!!hasDesc || subDirs.length > 0) {
-      // True category: has DESCRIPTION.md or subdirs, but no SKILL.md at top level
+      // True category: has DESCRIPTION.md or subdirs with SKILL.md inside
       const catDescription = hasDesc ? hasDesc.trim().split('\n')[0].replace(/^#+\s*/, '').slice(0, 100) : ''
       categoryDirs.push({ name: dirName, description: catDescription })
     }
   }
   const categories: any[] = []
 
+  // Recursively find all SKILL.md files under a category directory at any depth
+  const findSkillsInCategory = async (dir: string): Promise<string[]> => {
+    const skillPaths: string[] = []
+    const entries = await readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const fullPath = join(dir, entry.name)
+      const skillMdPath = join(fullPath, 'SKILL.md')
+      try {
+        await stat(skillMdPath)
+        skillPaths.push(fullPath) // found a skill directory
+      } catch {
+        // Not a skill at this level, recurse
+        const deeper = await findSkillsInCategory(fullPath)
+        skillPaths.push(...deeper)
+      }
+    }
+    return skillPaths
+  }
+
   for (const cat of categoryDirs) {
     const catDir = join(skillsDir, cat.name)
-    const subEntries = await readdir(catDir, { withFileTypes: true })
+    const skillDirs = await findSkillsInCategory(catDir)
     const skills: any[] = []
-    for (const se of subEntries) {
-      if (!se.isDirectory()) continue
-      const skillMd = await safeReadFile(join(catDir, se.name, 'SKILL.md'))
-      if (skillMd) {
-        const source = getSkillSource(se.name, bundledManifest, hubNames)
-        let modified = false
-        if (source === 'builtin') {
-          const manifestHash = bundledManifest.get(se.name)
-          if (manifestHash) {
-            const currentHash = await dirHash(join(catDir, se.name))
-            modified = currentHash !== manifestHash
-          }
+    for (const skillDir of skillDirs) {
+      const skillName = basename(skillDir)
+      const skillMd = await safeReadFile(join(skillDir, 'SKILL.md'))
+      if (!skillMd) continue
+      const source = getSkillSource(skillName, bundledManifest, hubNames)
+      let modified = false
+      if (source === 'builtin') {
+        const manifestHash = bundledManifest.get(skillName)
+        if (manifestHash) {
+          const currentHash = await dirHash(skillDir)
+          modified = currentHash !== manifestHash
         }
-        const usage = usageStats.get(se.name)
-        skills.push({
-          name: se.name,
-          description: extractDescription(skillMd),
-          enabled: !disabledList.includes(se.name),
-          source,
-          modified: modified || undefined,
-          patchCount: usage?.patch_count,
-          useCount: usage?.use_count,
-          viewCount: usage?.view_count,
-          pinned: usage?.pinned || undefined,
-        })
       }
+      const usage = usageStats.get(skillName)
+      skills.push({
+        name: skillName,
+        description: extractDescription(skillMd),
+        enabled: !disabledList.includes(skillName),
+        source,
+        modified: modified || undefined,
+        patchCount: usage?.patch_count,
+        useCount: usage?.use_count,
+        viewCount: usage?.view_count,
+        pinned: usage?.pinned || undefined,
+      })
     }
     if (skills.length > 0) {
       categories.push({ name: cat.name, description: cat.description, skills })
@@ -207,6 +226,9 @@ export async function list(ctx: any) {
   try {
     const config = await readConfigYaml()
     const disabledList: string[] = config.skills?.disabled || []
+    const templateConfigRaw = await safeReadFile(join(getProfileDir('employee_template'), 'config.yaml'))
+    const templateConfig = templateConfigRaw ? (YAML.load(templateConfigRaw) as Record<string, any>) : {}
+    const templateDisabledList: string[] = templateConfig?.skills?.disabled || []
 
     // Read provenance sources from global directory
     const bundledManifest = readBundledManifest(await safeReadFile(join(globalSkillsDir, '.bundled_manifest')))
@@ -216,24 +238,33 @@ export async function list(ctx: any) {
     // Scan both global and employee_template skill directories
     const [globalCategories, templateCategories] = await Promise.all([
       scanSkillsDir(globalSkillsDir, bundledManifest, hubNames, disabledList, usageStats),
-      scanSkillsDir(templateSkillsDir, bundledManifest, hubNames, disabledList, usageStats),
+      scanSkillsDir(templateSkillsDir, bundledManifest, hubNames, templateDisabledList, usageStats),
     ])
 
-    // Merge categories: global categories take priority, template adds missing skills
+    const templateEnabledSkillNames = new Set<string>()
+    const templateSkillNames = new Set<string>()
+    for (const cat of templateCategories) {
+      for (const skill of cat.skills) {
+        templateSkillNames.add(skill.name)
+        if (skill.enabled) templateEnabledSkillNames.add(skill.name)
+      }
+    }
+    const globalEnabledSkillNames = new Set<string>()
+    for (const cat of globalCategories) {
+      for (const skill of cat.skills) {
+        if (skill.enabled) globalEnabledSkillNames.add(skill.name)
+      }
+    }
+
+    // Merge categories: template skills take priority over global skills with the same name
     const categoryMap = new Map<string, any>()
     for (const cat of globalCategories) {
-      categoryMap.set(cat.name, { ...cat, skills: [...cat.skills] })
+      const skills = cat.skills.filter((s: any) => !templateSkillNames.has(s.name))
+      if (skills.length > 0) categoryMap.set(cat.name, { ...cat, skills })
     }
     for (const tcat of templateCategories) {
       if (categoryMap.has(tcat.name)) {
-        // Merge: add skills from template that don't exist in global
-        const globalCat = categoryMap.get(tcat.name)
-        const globalSkillNames = new Set(globalCat.skills.map((s: any) => s.name))
-        for (const s of tcat.skills) {
-          if (!globalSkillNames.has(s.name)) {
-            globalCat.skills.push(s)
-          }
-        }
+        categoryMap.get(tcat.name).skills.push(...tcat.skills)
       } else {
         categoryMap.set(tcat.name, { ...tcat, skills: [...tcat.skills] })
       }
@@ -265,7 +296,12 @@ export async function list(ctx: any) {
     // Transform: enabled → disabled (inverted boolean for frontend compatibility)
     const transformSkill = (skill: any) => {
       const { enabled, ...rest } = skill
-      return { ...rest, disabled: enabled === false ? true : undefined }
+      return {
+        ...rest,
+        disabled: enabled === false ? true : undefined,
+        defaultEnabled: templateEnabledSkillNames.has(skill.name) || (!templateSkillNames.has(skill.name) && globalEnabledSkillNames.has(skill.name)),
+        templateSkill: templateSkillNames.has(skill.name),
+      }
     }
     for (const cat of categories) {
       cat.skills = cat.skills.map(transformSkill)
