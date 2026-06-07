@@ -84,9 +84,15 @@ function loadModelsDevCache(): Record<string, ProviderEntry> | null {
 }
 
 // --- Profile helpers ---
-
+//
+// Local copy of the profile-dir resolution. The canonical
+// implementation lives in `./hermes-profile.ts#getProfileDir` —
+// per the architecture documented there, every role owns its
+// config under `profiles/{name}/`. This copy preserves the
+// same behavior; consolidate with the canonical helper when
+// convenient.
 function getProfileDir(profile?: string): string {
-  if (!profile || profile === 'xiaoya') return HERMES_BASE
+  if (!profile) return HERMES_BASE
   const dir = join(HERMES_BASE, 'profiles', profile)
   return existsSync(dir) ? dir : HERMES_BASE
 }

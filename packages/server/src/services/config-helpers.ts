@@ -3,7 +3,7 @@ import { readdir, stat } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import YAML from 'js-yaml'
-import { getActiveProfileDir, getActiveConfigPath, getActiveEnvPath, getActiveAuthPath, getProfileEnvPath, getGlobalConfigPath } from './hermes/hermes-profile'
+import { getActiveProfileDir, getActiveConfigPath, getActiveEnvPath, getActiveAuthPath, getProfileEnvPath, getGlobalConfigPath, getHermesBase } from './hermes/hermes-profile'
 import { logger } from './logger'
 
 // --- Provider env var mapping (from hermes providers.py HERMES_OVERLAYS + config.py) ---
@@ -290,27 +290,38 @@ export function buildModelGroups(config: Record<string, any>): { default: string
     defaultModel = modelSection.trim()
   }
 
-  // 2. Extract custom_providers section
+  // 2. Extract custom_providers section — one group per provider so the
+  //    `provider` field stays specific (e.g. "custom:minimaxm3.0"). A
+  //    generic "Custom" group would lose the dispatch hint the upstream
+  //    gateway needs to route the request to the right custom provider.
   const customProviders = config.custom_providers
   if (Array.isArray(customProviders)) {
-    const customModels: ModelInfo[] = []
     for (const entry of customProviders) {
       if (entry && typeof entry === 'object') {
         const cName = String(entry.name || '').trim()
         const cModel = String(entry.model || '').trim()
         if (cName && cModel) {
-          customModels.push({ id: cModel, label: `${cName}: ${cModel}` })
+          const normalized = cName.toLowerCase().replace(/ /g, '-')
+          groups.push({
+            provider: 'custom:' + normalized,
+            models: [{ id: cModel, label: `${cName}: ${cModel}` }],
+          })
         }
       }
-    }
-    if (customModels.length > 0) {
-      groups.push({ provider: 'Custom', models: customModels })
     }
   }
 
   return { default: defaultModel, groups }
 }
 
-// --- Profile directory helper ---
-
-export const getHermesDir = () => getActiveProfileDir()
+// --- Hermes directory helper ---
+//
+// getHermesDir() returns the Hermes root directory
+// (`~/.hermes/`) and is intended for GLOBAL config lookups
+// (global skills, global MCP, global model catalog, etc.).
+//
+// Per-role state lives under `profiles/{name}/` and should
+// be reached via getProfileDir(name). The currently-active
+// role's directory (read from `~/.hermes/active_profile`)
+// is exposed by getActiveProfileDir().
+export const getHermesDir = () => getHermesBase()

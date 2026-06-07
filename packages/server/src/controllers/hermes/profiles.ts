@@ -283,11 +283,6 @@ export async function get(ctx: any) {
 
 export async function remove(ctx: any) {
   const { name } = ctx.params
-  if (name === 'xiaoya') {
-    ctx.status = 400
-    ctx.body = { error: 'Cannot delete the xiaoya profile' }
-    return
-  }
   try {
     const mgr = getGatewayManagerInstance()
     if (mgr) { try { await mgr.stop(name) } catch { } }

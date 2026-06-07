@@ -172,12 +172,12 @@ export interface SmartCloneCleanup {
 /**
  * 一站式：清理新 profile 的独占凭据 + 禁用 config.yaml 中的独占平台
  *
- * @param profileName profile 名称（'xiaoya' → ~/.hermes/，其他 → ~/.hermes/profiles/<name>/）
+ * @param profileName 角色名称。按 `./hermes-profile.ts` 中定义的架构,
+ *   每个角色都拥有自己的 `profiles/<name>/` 目录,凭据清理也应在该
+ *   目录下进行。
  */
 export function smartCloneCleanup(profileName: string): SmartCloneCleanup {
-  const profileDir = profileName === 'xiaoya'
-    ? HERMES_BASE
-    : join(HERMES_BASE, 'profiles', profileName)
+  const profileDir = join(HERMES_BASE, 'profiles', profileName)
   const configResult = disableExclusivePlatformsInConfig(join(profileDir, 'config.yaml'))
   return {
     strippedCredentials: stripExclusivePlatformCredentials(join(profileDir, '.env')),
