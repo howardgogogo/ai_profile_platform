@@ -7,13 +7,32 @@ import { authenticate } from 'ldap-authentication'
 
 const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
-function getCookieOptions() {
-  const isProd = process.env.NODE_ENV === 'production'
+/**
+ * Decide whether the session cookies should carry the `Secure` flag.
+ *
+ * A `Secure` cookie is silently dropped by the browser over plain HTTP, which
+ * would leave the client without its presence marker and bounce it straight
+ * back to /login after a successful login. So instead of keying off NODE_ENV
+ * (which is hard-coded to "production" in our Docker/CLI launchers), we follow
+ * the actual request protocol — `https` requests get Secure cookies, plain
+ * HTTP does not. `COOKIE_SECURE=1|0` forces the flag on/off explicitly.
+ *
+ * Following ctx.protocol behind a reverse proxy requires app.proxy = true so
+ * Koa trusts the X-Forwarded-Proto header (set in bootstrap()).
+ */
+function shouldUseSecureCookie(ctx: Context): boolean {
+  const override = process.env.COOKIE_SECURE
+  if (override === '1' || override === 'true') return true
+  if (override === '0' || override === 'false') return false
+  return ctx.protocol === 'https'
+}
+
+function getCookieOptions(ctx: Context) {
   return {
     maxAge: SESSION_MAX_AGE_MS,
     path: '/',
     sameSite: 'lax' as const,
-    secure: isProd,
+    secure: shouldUseSecureCookie(ctx),
   }
 }
 
@@ -23,7 +42,7 @@ function getCookieOptions() {
  * the real token never leaves the HttpOnly cookie.
  */
 function setSessionCookies(ctx: Context, token: string): void {
-  const opts = getCookieOptions()
+  const opts = getCookieOptions(ctx)
   ctx.cookies.set(SESSION_COOKIE, token, { ...opts, httpOnly: true })
   ctx.cookies.set(SESSION_PRESENT_COOKIE, '1', { ...opts, httpOnly: false })
 }

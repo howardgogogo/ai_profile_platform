@@ -58,6 +58,9 @@ export async function bootstrap() {
 
   const authToken = await getToken()
   const app = new Koa()
+  // Trust X-Forwarded-* headers so ctx.protocol reflects the original client
+  // protocol when running behind a reverse proxy (used for Secure cookies).
+  app.proxy = true
 
   await initGatewayManager()
   console.log('[bootstrap] gateway manager initialized')
@@ -121,7 +124,13 @@ export async function bootstrap() {
     ) {
       return next()
     }
-    await serve(distDir)(ctx, next)
+    // First try to serve a real static asset (js/css/img/index.html for "/")
+    await serve(distDir)(ctx, async () => {})
+    // koa-static sets status 200 when it served a file; otherwise fall back to
+    // index.html so client-side routes (e.g. /employees, /chat) resolve in the SPA.
+    if (ctx.status === 404 && ctx.method === 'GET') {
+      await send(ctx, 'index.html', { root: distDir })
+    }
   })
   console.log('[bootstrap] SPA fallback registered')
 
