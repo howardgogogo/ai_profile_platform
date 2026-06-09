@@ -27,7 +27,7 @@ export const config = {
   host: getListenHost() ?? '0.0.0.0',
   upstream: process.env.UPSTREAM || 'http://127.0.0.1:8653',
   uploadDir: process.env.UPLOAD_DIR || resolve(homedir(), '.hermes-web-ui', 'upload'),
-  dataDir: resolve(__dirname, '..', 'data'),
+  dataDir: process.env.DATA_DIR || resolve(__dirname, '..', 'data'),
   // NOTE: CORS is configured with `credentials: true` so the HttpOnly session
   // cookie is sent on cross-origin requests. The CORS spec forbids wildcard
   // origins in this mode — when deploying the client on a different origin
