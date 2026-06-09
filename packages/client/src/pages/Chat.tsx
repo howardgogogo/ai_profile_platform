@@ -126,6 +126,28 @@ function normalizeSearchText(value: unknown): string {
   return typeof value === 'string' ? value.toLowerCase() : ''
 }
 
+/**
+ * 从 run.failed / run.error 事件里稳健提取可读的错误文案。
+ *
+ * 后端 chat-run-socket 在不同失败路径下，error 字段形态不一：
+ *   - 字符串：`error: "Upstream 429: ..."` / `error: err.message`
+ *   - 对象：上游透传的 `{ error: { message, type, code } }`
+ *   - 顶层 message：`{ message: "..." }`
+ * 只取 `data.error?.message` 会漏掉字符串形态，导致真实原因（如额度超限）
+ * 被笼统的 "Chat error" 吞掉。这里按优先级逐一尝试。
+ */
+function extractRunErrorMessage(data: any): string {
+  const err = data?.error
+  if (typeof err === 'string' && err.trim()) return err.trim()
+  if (err && typeof err === 'object') {
+    if (typeof err.message === 'string' && err.message.trim()) return err.message.trim()
+    // 上游可能再嵌一层 error.error.message
+    if (typeof err.error?.message === 'string' && err.error.message.trim()) return err.error.message.trim()
+  }
+  if (typeof data?.message === 'string' && data.message.trim()) return data.message.trim()
+  return 'Chat error'
+}
+
 function itemMatchesSearch(item: EarlierItem, query: string): boolean {
   const normalizedQuery = query.trim().toLowerCase()
   if (!normalizedQuery) return true
@@ -963,7 +985,7 @@ export default function Chat() {
       setTransientToolName('')
       setSending(false)
       sseCompletedRef.current = true
-      setError(data.error?.message || 'Chat error')
+      setError(extractRunErrorMessage(data))
     }
 
     const handleToolStarted = (data: any) => {
