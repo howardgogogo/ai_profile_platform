@@ -4,6 +4,7 @@ import { homedir } from 'os'
 import { resolve, join } from 'path'
 import { promisify } from 'util'
 import { logger } from '../logger'
+import { config } from '../../config'
 
 const HERMES_BASE = resolve(homedir(), '.hermes')
 
@@ -420,34 +421,20 @@ export interface HermesProfileDetail {
  * List all profiles
  */
 export async function listProfiles(): Promise<HermesProfile[]> {
+  const upstream = config.upstream.replace(/\/$/, '')
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, ['profile', 'list'], {
-      timeout: 10000,
-      ...execOpts,
-    })
-
-    const lines = stdout.trim().split('\n').filter(Boolean)
-    const profiles: HermesProfile[] = []
-
-    // Skip header lines (starts with " Profile" or " ─")
-    for (const line of lines) {
-      if (line.startsWith(' Profile') || line.match(/^ ─/)) continue
-
-      const match = line.match(/^\s+(◆)?(.+?)\s+(\S+)\s{2,}(\S+)\s{2,}(.*)$/)
-      if (match) {
-        profiles.push({
-          name: match[2],
-          active: !!match[1],
-          model: match[3],
-          gateway: match[4],
-          alias: match[5].trim() === '—' ? '' : match[5].trim(),
-        })
-      }
-    }
-
-    return profiles
+    const res = await fetch(`${upstream}/api/profiles`, { signal: AbortSignal.timeout(10000) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = await res.json() as { profiles: Array<{ name: string; is_active: boolean; model: string | null; provider?: string }> }
+    return (data.profiles || []).map(p => ({
+      name: p.name,
+      active: !!p.is_active,
+      model: p.model || '',
+      gateway: '',
+      alias: '',
+    }))
   } catch (err: any) {
-    logger.error(err, 'Hermes CLI: profile list failed')
+    logger.error(err, 'Hermes HTTP: GET /api/profiles failed')
     throw new Error(`Failed to list profiles: ${err.message}`)
   }
 }
@@ -497,7 +484,8 @@ export async function getProfile(name: string): Promise<HermesProfileDetail> {
  * Create a new profile
  */
 export async function createProfile(name: string, _clone?: boolean): Promise<string> {
-  const args = ['profile', 'create', name, '--template-from', 'employee_template']
+  // Use simple profile create command without --template-from (not supported in all versions)
+  const args = ['profile', 'create', name]
 
   try {
     const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {
@@ -505,7 +493,7 @@ export async function createProfile(name: string, _clone?: boolean): Promise<str
       ...execOpts,
     })
 
-    // Copy .env file from employee_template to new profile
+    // Copy .env file from employee_template to new profile if it exists
     const templateEnvPath = join(HERMES_BASE, 'profiles', 'employee_template', '.env')
     const newEnvPath = join(HERMES_BASE, 'profiles', name, '.env')
     if (existsSync(templateEnvPath)) {
