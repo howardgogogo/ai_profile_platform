@@ -30,6 +30,11 @@ import { isLoggedIn } from './lib/api'
 import { ToastProvider } from './components/ToastProvider'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
+  // Dev/debug escape hatch: when the build sets VITE_AUTH_DISABLED=1 the SPA
+  // skips the login gate entirely (pair with the server's AUTH_DISABLED=1).
+  if (import.meta.env.VITE_AUTH_DISABLED === '1' || import.meta.env.VITE_AUTH_DISABLED === 'true') {
+    return <>{children}</>
+  }
   if (!isLoggedIn()) return <Navigate to="/login" replace />
   return <>{children}</>
 }
