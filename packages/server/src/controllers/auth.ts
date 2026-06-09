@@ -186,6 +186,15 @@ export async function login(ctx: Context) {
 export async function getMe(ctx: Context) {
   const userId = ctx.state.userId as string | undefined
   if (!userId) {
+    // When auth is disabled (debug mode) requireAuth lets requests through
+    // without ever setting ctx.state.userId. Return a stub admin user so the
+    // SPA doesn't see a 401 and bounce back to /login.
+    if (process.env.AUTH_DISABLED === '1' || process.env.AUTH_DISABLED === 'true') {
+      ctx.body = {
+        user: { id: 'debug', username: 'debug', email: '', role: 'admin', created_at: Date.now() },
+      }
+      return
+    }
     ctx.status = 401
     ctx.body = { error: 'Unauthorized' }
     return
