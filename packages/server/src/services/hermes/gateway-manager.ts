@@ -525,18 +525,23 @@ export class GatewayManager {
     const hermesHome = this.profileDir(name)
     const url = `http://${host}:${port}`
 
+    // Hermes 通过 HERMES_HOME 环境变量选择 profile（CLI 没有 --profile 选项），
+    // 必须显式传入，否则会回退到默认 profile（platforms 为空，不会启动 api_server）。
+    const env = { ...process.env, HERMES_HOME: hermesHome }
+
     if (needsRunMode) {
       // WSL / Docker：无 systemd/launchd，用 "gateway run" 作为 detached 子进程
       return new Promise((resolve, reject) => {
-        const child = spawn(HERMES_BIN, ['gateway', 'run', '--replace', '--profile', name], {
+        const child = spawn(HERMES_BIN, ['gateway', 'run', '--replace'], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
+          env,
         })
         child.unref()
 
         const pid = child.pid ?? 0
-        logger.info('Starting gateway for profile "%s" (run mode, PID: %d, port: %d)', name, pid, port)
+        logger.info('Starting gateway for profile "%s" (run mode, PID: %d, port: %d, HERMES_HOME: %s)', name, pid, port, hermesHome)
 
         this.waitForReady(name, pid, port, host, url)
           .then(resolve)
@@ -546,32 +551,32 @@ export class GatewayManager {
 
     // 正常系统：先 start，失败则 restart（处理服务已运行的情况）
     logger.info('Starting gateway for profile "%s" (start mode, port: %d)', name, port)
-    let startSucceeded = false
     try {
-      const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'start', '--profile', name], {
+      const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'start'], {
         timeout: 30000,
         windowsHide: true,
+        env,
       })
       logger.debug('gateway start output: %s', stdout?.trim())
-      startSucceeded = true
     } catch {
       // start 失败（可能服务已运行），用 restart
       try {
-        const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'restart', '--profile', name], {
+        const { stdout } = await execFileAsync(HERMES_BIN, ['gateway', 'restart'], {
           timeout: 30000,
           windowsHide: true,
+          env,
         })
         logger.debug('gateway restart output: %s', stdout?.trim())
-        startSucceeded = true
       } catch (err: any) {
         logger.warn(err, 'gateway start/restart (non-fatal)')
         // start/restart 都失败，可能是容器环境里没装 systemd service
         // 降级到 run 模式（detached 子进程）
         logger.info('Falling back to gateway run mode for profile "%s"', name)
-        spawn(HERMES_BIN, ['gateway', 'run', '--replace', '--profile', name], {
+        spawn(HERMES_BIN, ['gateway', 'run', '--replace'], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
+          env,
         }).unref()
       }
     }
@@ -595,7 +600,32 @@ export class GatewayManager {
       }
       await new Promise(r => setTimeout(r, 500))
     }
-    throw new Error(`Gateway health check timed out after 15000ms`)
+    // 健康检查超时：回读该 profile 的 hermes 日志尾部，暴露真实启动错误
+    // （例如卡在 lazy-install pip 安装、端口被占、配置错误等），
+    // 否则调用方只能看到无信息的 "timed out"。
+    const hint = this.readStartupErrorHint(name)
+    throw new Error(`Gateway health check timed out after 15000ms${hint ? `: ${hint}` : ''}`)
+  }
+
+  /**
+   * 读取 profile 的 hermes 启动日志尾部，提取可能的失败原因。
+   * 网关用 stdio:'ignore' 启动，错误只落在 ~/.hermes/profiles/<name>/logs/，
+   * 这里把最后几行非空日志回传给调用方用于诊断。
+   */
+  private readStartupErrorHint(name: string): string | null {
+    const logFiles = ['errors.log', 'agent.log', 'gateway.log']
+    for (const fname of logFiles) {
+      try {
+        const logPath = join(this.profileDir(name), 'logs', fname)
+        if (!existsSync(logPath)) continue
+        const content = readFileSync(logPath, 'utf-8')
+        const lines = content.split('\n').map(l => l.trim()).filter(Boolean)
+        if (!lines.length) continue
+        const tail = lines.slice(-3).join(' | ')
+        return `${fname}: ${tail}`.slice(0, 500)
+      } catch { /* 忽略，继续下一个日志文件 */ }
+    }
+    return null
   }
 
   /**
@@ -613,10 +643,12 @@ export class GatewayManager {
 
     if (!needsRunMode) {
       // 正常系统：通过 hermes CLI 停止系统服务
+      // Hermes 通过 HERMES_HOME 选择 profile（无 --profile 选项）。
       try {
-        await execFileAsync(HERMES_BIN, ['gateway', 'stop', '--profile', name], {
+        await execFileAsync(HERMES_BIN, ['gateway', 'stop'], {
           timeout: 10000,
           windowsHide: true,
+          env: { ...process.env, HERMES_HOME: this.profileDir(name) },
         })
       } catch { }
     } else {

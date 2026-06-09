@@ -101,7 +101,10 @@ function readUsageStats(usageContent: string | null): Map<string, UsageStats> {
  * Skills without a parent category (flat skills) are grouped under the "misc" category.
  */
 async function scanSkillsDir(skillsDir: string, bundledManifest: Map<string, string>, hubNames: Set<string>, disabledList: string[], usageStats: Map<string, UsageStats>) {
+  // 目录可能不存在（例如可选的 employee_template profile 未创建），
+  // 视为空目录而非抛错，避免整个技能列表接口 500。
   const allEntries = await readdir(skillsDir, { withFileTypes: true })
+    .catch(() => [] as import('fs').Dirent[])
   const dirNames = allEntries
     .filter(e => e.isDirectory() && !e.name.startsWith('.'))
     .map(e => e.name)
