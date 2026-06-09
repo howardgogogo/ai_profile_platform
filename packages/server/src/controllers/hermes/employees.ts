@@ -1,5 +1,6 @@
 import { getEmployeeMetadata, saveEmployeeMetadata, deleteEmployeeMetadata, getAvatarRelativePath, saveAvatar, syncSoulMd, EmployeeMetadata, MCPService } from '../../services/hermes/employee-service'
 import { getProfileDir } from '../../services/hermes/hermes-profile'
+import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
 import { existsSync, createReadStream } from 'fs'
 import { join } from 'path'
 import { logger } from '../../services/logger'
@@ -17,7 +18,9 @@ function getAvatarUrl(profileName: string, token?: string): string | undefined {
 export async function list(ctx: any) {
   try {
     const { listProfiles } = await import('../../services/hermes/hermes-cli')
-    const profiles = await listProfiles()
+    const mgr = getGatewayManagerInstance()
+    const upstream = mgr?.getUpstream()
+    const profiles = await listProfiles(upstream)
 
     const authHeader = ctx.get('authorization') || ''
     let token = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : undefined

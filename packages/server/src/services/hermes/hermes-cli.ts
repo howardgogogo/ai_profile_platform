@@ -420,8 +420,8 @@ export interface HermesProfileDetail {
 /**
  * List all profiles
  */
-export async function listProfiles(): Promise<HermesProfile[]> {
-  const upstream = config.upstream.replace(/\/$/, '')
+export async function listProfiles(upstreamOverride?: string): Promise<HermesProfile[]> {
+  const upstream = (upstreamOverride || config.upstream).replace(/\/$/, '')
   try {
     const res = await fetch(`${upstream}/api/profiles`, { signal: AbortSignal.timeout(10000) })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)

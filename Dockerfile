@@ -1,13 +1,10 @@
 # ── Build stage ────────────────────────────────────────────
-FROM node:23-alpine AS builder
+FROM node:23-bookworm AS builder
 
 WORKDIR /app
 
-# Use domestic mirrors to speed up downloads (China network)
-RUN sed -i 's#dl-cdn.alpinelinux.org#mirrors.ustc.edu.cn#g' /etc/apk/repositories
-
 # Install build tools for node-pty (native module)
-RUN apk add --no-cache python3 make g++
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
 
@@ -26,11 +23,11 @@ ENV VITE_AUTH_DISABLED=${VITE_AUTH_DISABLED}
 RUN npm run build && npm prune --omit=dev
 
 # ── Runtime stage ─────────────────────────────────────────
-FROM node:23-alpine
+FROM node:23-bookworm-slim
 
-RUN sed -i 's#dl-cdn.alpinelinux.org#mirrors.ustc.edu.cn#g' /etc/apk/repositories
-
-RUN apk add --no-cache dumb-init
+RUN apt-get update && apt-get install -y --no-install-recommends dumb-init wget \
+    python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -39,12 +36,10 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/package.json ./
 
 # Runtime dependencies only (build node-pty native module from source)
-RUN apk add --no-cache --virtual .build-deps python3 make g++ \
-    && NPM_CONFIG_REGISTRY=https://registry.npmmirror.com npm install --omit=dev \
-    && apk del .build-deps
+RUN NPM_CONFIG_REGISTRY=https://registry.npmmirror.com npm install --omit=dev
 
 # Non-root user for security
-RUN addgroup -g 1001 -S nodejs && adduser -S hermes -u 1001
+RUN groupadd -g 1001 nodejs && useradd -u 1001 -g nodejs -m hermes
 USER hermes
 
 EXPOSE 9000
