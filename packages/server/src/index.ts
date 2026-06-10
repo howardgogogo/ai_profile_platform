@@ -8,7 +8,7 @@ import { resolve } from 'path'
 import { mkdir } from 'fs/promises'
 import { readFileSync } from 'fs'
 import { config } from './config'
-import { getToken, requireAuth } from './services/auth'
+import { getToken, requireAuth, SESSION_PRESENT_COOKIE } from './services/auth'
 import { initGatewayManager, getGatewayManagerInstance } from './services/gateway-bootstrap'
 import { bindShutdown } from './services/shutdown'
 import { setupTerminalWebSocket } from './routes/hermes/terminal'
@@ -97,6 +97,22 @@ export async function bootstrap() {
     }
     await next()
   })
+
+  // When auth is disabled, seed the presence cookie so client isLoggedIn() works
+  // without requiring the user to go through the login flow.
+  if (!authToken) {
+    app.use(async (ctx, next) => {
+      if (!ctx.cookies.get(SESSION_PRESENT_COOKIE)) {
+        ctx.cookies.set(SESSION_PRESENT_COOKIE, '1', {
+          maxAge: 7 * 24 * 60 * 60 * 1000,
+          path: '/',
+          httpOnly: false,
+          sameSite: 'lax',
+        })
+      }
+      await next()
+    })
+  }
 
   // Register all routes (handles auth internally)
   const proxyMiddleware = registerRoutes(app, requireAuth(authToken))
