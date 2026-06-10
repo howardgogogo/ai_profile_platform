@@ -47,7 +47,7 @@ const execFileAsync = promisify(execFile)
 // 常量 & 环境检测
 // ============================
 
-const HERMES_BASE = resolve(homedir(), '.hermes')
+const HERMES_BASE = process.env.HERMES_HOME?.trim() || resolve(homedir(), '.hermes')
 const HERMES_BIN = process.env.HERMES_BIN?.trim() || 'hermes'
 const GATEWAY_PORT_START = parseInt(process.env.GATEWAY_PORT_START || '8642', 10)
 const GATEWAY_PORT_END = parseInt(process.env.GATEWAY_PORT_END || '65535', 10)
@@ -422,9 +422,29 @@ export class GatewayManager {
   /** 获取指定 profile 的网关 URL（代理路由使用） */
   getUpstream(profileName?: string): string {
     const name = profileName || this.activeProfile
+
+    // 容器化部署：当 web-ui 不自管网关（HERMES_GATEWAY_AUTOSTART=0，网关跑在容器外）
+    // 时，本地 profile 的 config.yaml 端口/主机对容器内不可达（127.0.0.1/0.0.0.0
+    // 都连不到外部网关）。此时必须信任显式配置的 UPSTREAM 环境变量，否则 chat 会
+    // fetch 容器内不存在的本地端口而报 "fetch failed"。
+    const envUpstreamRaw = process.env.UPSTREAM?.trim()
+    if (envUpstreamRaw && process.env.HERMES_GATEWAY_AUTOSTART === '0') {
+      return envUpstreamRaw.replace(/\/$/, '')
+    }
+
     const gw = this.gateways.get(name)
     if (gw?.url) return gw.url
-    const { port, host } = this.readProfilePort(name)
+    let { port, host } = this.readProfilePort(name)
+    // 0.0.0.0 is a listen address, not a connectable address.
+    // Fall back to the host from UPSTREAM env var, or 127.0.0.1.
+    if (host === '0.0.0.0') {
+      const envUpstream = process.env.UPSTREAM
+      if (envUpstream) {
+        try { host = new URL(envUpstream).hostname } catch { host = '127.0.0.1' }
+      } else {
+        host = '127.0.0.1'
+      }
+    }
     return `http://${host}:${port}`
   }
 
