@@ -18,9 +18,7 @@ function getAvatarUrl(profileName: string, token?: string): string | undefined {
 export async function list(ctx: any) {
   try {
     const { listProfiles } = await import('../../services/hermes/hermes-cli')
-    const mgr = getGatewayManagerInstance()
-    const upstream = mgr?.getUpstream()
-    const profiles = await listProfiles(upstream)
+    const profiles = await listProfiles()
 
     const authHeader = ctx.get('authorization') || ''
     let token = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : undefined

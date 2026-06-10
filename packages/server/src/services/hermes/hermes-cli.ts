@@ -4,7 +4,6 @@ import { homedir } from 'os'
 import { resolve, join } from 'path'
 import { promisify } from 'util'
 import { logger } from '../logger'
-import { config } from '../../config'
 
 const HERMES_BASE = resolve(homedir(), '.hermes')
 
@@ -420,21 +419,34 @@ export interface HermesProfileDetail {
 /**
  * List all profiles
  */
-export async function listProfiles(upstreamOverride?: string): Promise<HermesProfile[]> {
-  const upstream = (upstreamOverride || config.upstream).replace(/\/$/, '')
+export async function listProfiles(): Promise<HermesProfile[]> {
   try {
-    const res = await fetch(`${upstream}/api/profiles`, { signal: AbortSignal.timeout(10000) })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json() as { profiles: Array<{ name: string; is_active: boolean; model: string | null; provider?: string }> }
-    return (data.profiles || []).map(p => ({
-      name: p.name,
-      active: !!p.is_active,
-      model: p.model || '',
-      gateway: '',
-      alias: '',
-    }))
+    const { stdout } = await execFileAsync(HERMES_BIN, ['profile', 'list'], {
+      timeout: 10000,
+      ...execOpts,
+    })
+
+    const lines = stdout.trim().split('\n').filter(Boolean)
+    const profiles: HermesProfile[] = []
+
+    for (const line of lines) {
+      if (line.startsWith(' Profile') || line.match(/^ ─/)) continue
+
+      const match = line.match(/^\s+(◆)?(.+?)\s+(\S+)\s{2,}(\S+)\s{2,}(.*)$/)
+      if (match) {
+        profiles.push({
+          name: match[2],
+          active: !!match[1],
+          model: match[3],
+          gateway: match[4],
+          alias: match[5].trim() === '—' ? '' : match[5].trim(),
+        })
+      }
+    }
+
+    return profiles
   } catch (err: any) {
-    logger.error(err, 'Hermes HTTP: GET /api/profiles failed')
+    logger.error(err, 'Hermes CLI: profile list failed')
     throw new Error(`Failed to list profiles: ${err.message}`)
   }
 }

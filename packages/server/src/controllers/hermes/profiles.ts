@@ -62,9 +62,7 @@ async function getDefaultEnabledSkillNames(): Promise<string[]> {
 
 export async function list(ctx: any) {
   try {
-    const mgr = getGatewayManagerInstance()
-    const upstream = mgr?.getUpstream()
-    const profiles = await hermesCli.listProfiles(upstream)
+    const profiles = await hermesCli.listProfiles()
 
     // Get auth token from header or query param
     const authHeader = ctx.get('authorization') || ''
