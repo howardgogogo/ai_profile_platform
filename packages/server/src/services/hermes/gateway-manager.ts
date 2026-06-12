@@ -425,11 +425,19 @@ export class GatewayManager {
 
     // 容器化部署：当 web-ui 不自管网关（HERMES_GATEWAY_AUTOSTART=0，网关跑在容器外）
     // 时，本地 profile 的 config.yaml 端口/主机对容器内不可达（127.0.0.1/0.0.0.0
-    // 都连不到外部网关）。此时必须信任显式配置的 UPSTREAM 环境变量，否则 chat 会
-    // fetch 容器内不存在的本地端口而报 "fetch failed"。
+    // 都连不到外部网关）。此时 UPSTREAM 环境变量提供可到达的"主机:端口"基址，
+    // 但仍需读取各 profile 自己的端口，因为 UPSTREAM 通常指向 default profile 的网关。
     const envUpstreamRaw = process.env.UPSTREAM?.trim()
     if (envUpstreamRaw && process.env.HERMES_GATEWAY_AUTOSTART === '0') {
-      return envUpstreamRaw.replace(/\/$/, '')
+      // UPSTREAM 指向可从容器内访问的宿主地址，从 config.yaml 读取该 profile 的实际端口
+      let { port } = this.readProfilePort(name)
+      let host: string
+      try {
+        host = new URL(envUpstreamRaw).hostname
+      } catch {
+        host = '127.0.0.1'
+      }
+      return `http://${host}:${port}`
     }
 
     const gw = this.gateways.get(name)
