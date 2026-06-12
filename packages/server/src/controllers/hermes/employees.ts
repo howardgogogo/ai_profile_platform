@@ -150,11 +150,21 @@ export async function update(ctx: any) {
 }
 
 /**
- * Delete employee metadata (does not delete the profile itself)
+ * Delete employee metadata and the profile directory
  */
 export async function remove(ctx: any) {
   const { name } = ctx.params
   try {
+    const { deleteProfile } = await import('../../services/hermes/hermes-cli')
+
+    // Delete profile directory (this also stops the gateway and removes the profile)
+    const profileDeleted = await deleteProfile(name)
+    if (!profileDeleted) {
+      // Profile directory may not exist (e.g., manually deleted), still try to remove metadata
+      logger.warn('[remove] Profile "%s" may not exist, removing metadata only', name)
+    }
+
+    // Always try to delete employee metadata (harmless if already gone)
     const ok = deleteEmployeeMetadata(name)
     if (ok) {
       ctx.body = { success: true }
