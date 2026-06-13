@@ -496,8 +496,8 @@ export async function getProfile(name: string): Promise<HermesProfileDetail> {
  * Create a new profile
  */
 export async function createProfile(name: string, _clone?: boolean): Promise<string> {
-  // Use simple profile create command without --template-from (not supported in all versions)
-  const args = ['profile', 'create', name]
+  // Use --clone-from employee_template to copy config.yaml, SOUL.md from template
+  const args = ['profile', 'create', name, '--clone-from', 'employee_template']
 
   try {
     const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {
@@ -505,7 +505,7 @@ export async function createProfile(name: string, _clone?: boolean): Promise<str
       ...execOpts,
     })
 
-    // Copy .env file from employee_template to new profile if it exists
+    // Manually copy .env from employee_template (--clone-from may not copy it reliably)
     const templateEnvPath = join(HERMES_BASE, 'profiles', 'employee_template', '.env')
     const newEnvPath = join(HERMES_BASE, 'profiles', name, '.env')
     if (existsSync(templateEnvPath)) {

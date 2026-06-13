@@ -130,6 +130,22 @@ export async function create(ctx: any) {
     ctx.body = { error: 'Missing profile name' }
     return
   }
+
+  // 回滚函数：删除已创建的 profile 目录
+  const rollback = async (profileName: string, reason: string) => {
+    logger.warn('[create] Rolling back profile "%s": %s', profileName, reason)
+    try {
+      const { existsSync } = await import('fs')
+      const profilePath = join(getProfileDir(profileName))
+      if (existsSync(profilePath)) {
+        await hermesCli.deleteProfile(profileName)
+        logger.info('[create] Rollback succeeded: deleted profile "%s"', profileName)
+      }
+    } catch (err: any) {
+      logger.error(err, '[create] Rollback failed for "%s": %s', profileName, err.message)
+    }
+  }
+
   try {
     const output = await hermesCli.createProfile(name, clone)
 
@@ -169,6 +185,11 @@ export async function create(ctx: any) {
     if (mgr) {
       try { await mgr.start(name) } catch (err: any) {
         logger.error(err, 'Failed to start gateway for profile "%s"', name)
+        // 网关启动失败，回滚
+        await rollback(name, 'gateway start failed')
+        ctx.status = 500
+        ctx.body = { error: `Failed to start gateway: ${err.message}` }
+        return
       }
     }
 
@@ -234,6 +255,8 @@ export async function create(ctx: any) {
       strippedConfigCredentials,
     }
   } catch (err: any) {
+    // 其他失败：回滚已创建的 profile
+    await rollback(name, err.message)
     ctx.status = 500
     ctx.body = { error: err.message }
   }
