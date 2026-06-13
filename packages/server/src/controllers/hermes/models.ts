@@ -238,7 +238,18 @@ export async function getConfigModels(ctx: any) {
     const providers: Record<string, any> = {}
     for (const cp of customProviders) {
       if (cp && cp.name) {
-        providers['custom:' + cp.name] = cp
+        // Convert singular model + api fields to the array/object shape the frontend expects
+        const models: { id: string; name: string }[] = []
+        if (cp.model) {
+          models.push({ id: cp.model, name: cp.model })
+        }
+        providers['custom:' + cp.name] = {
+          ...cp,
+          models,
+          // Also expose singular fields in camelCase for the edit form
+          baseUrl: cp.base_url,
+          apiKey: cp.api_key,
+        }
       }
     }
 
@@ -377,21 +388,24 @@ export async function setConfigModel(ctx: any) {
         if (isBuiltin) continue
 
         // poolKey is the provider name (e.g. "deepseek"), not p.name
-        const nameKey = 'custom:' + poolKey.trim().toLowerCase().replace(/ /g, '-')
-        const existing = (config.custom_providers as any[]).find(e => 'custom:' + e.name === nameKey)
+        const cleanKey = poolKey.startsWith('custom:') ? poolKey.slice('custom:'.length) : poolKey
+        const nameKey = cleanKey.trim().toLowerCase().replace(/ /g, '-')
+        const existing = (config.custom_providers as any[]).find(e => e.name === nameKey)
         if (existing) {
           // Update existing — map camelCase from frontend to snake_case in config
           if (p.baseUrl !== undefined) existing.base_url = p.baseUrl || undefined
           if (p.apiKey !== undefined) existing.api_key = p.apiKey || undefined
+          if (p.api !== undefined) existing.api = p.api
           if (p.models && Array.isArray(p.models) && p.models.length > 0) {
             existing.model = p.models[0].id?.trim() || existing.model
           }
         } else {
           // Create new provider
           config.custom_providers.push({
-            name: poolKey.trim().toLowerCase().replace(/ /g, '-'),
+            name: nameKey,
             base_url: p.baseUrl?.trim() || undefined,
             api_key: p.apiKey?.trim() || undefined,
+            api: p.api || undefined,
             model: (p.models && Array.isArray(p.models) && p.models[0]?.id?.trim()) || undefined,
           })
         }
@@ -409,6 +423,45 @@ export async function setConfigModel(ctx: any) {
 
 export async function getModelContext(ctx: any) {
   ctx.body = { data: null }
+}
+
+// GET /api/employee/models/options
+// Returns available model options grouped by API type, from PROVIDER_PRESETS.
+// Used by the frontend AIModels dropdown when editing a custom provider.
+export async function getModelOptions(ctx: any) {
+  // Map API type → list of PROVIDER_PRESETS values that use that API
+  const API_TYPE_PROVIDERS: Record<string, string[]> = {
+    'anthropic-messages': ['anthropic'],
+    'google-generative-ai': ['gemini'],
+    // openai-completions: all OpenAI-API-compatible providers
+    'openai-completions': [
+      'deepseek', 'moonshot', 'alibaba', 'minimax', 'minimax-cn',
+      'kilocode', 'ai-gateway', 'opencode-zen', 'opencode-go',
+      'longcat', 'stepfun', 'arcee', 'nous', 'huggingface',
+    ],
+    'ollama': [],
+  }
+
+  const options: Record<string, { id: string; name: string; label: string }[]> = {}
+
+  for (const [apiType, providerValues] of Object.entries(API_TYPE_PROVIDERS)) {
+    const seen = new Set<string>()
+    const models: { id: string; name: string; label: string }[] = []
+    for (const pv of providerValues) {
+      const preset = PROVIDER_PRESETS.find((p: any) => p.value === pv)
+      if (preset?.models) {
+        for (const modelId of preset.models) {
+          if (!seen.has(modelId)) {
+            seen.add(modelId)
+            models.push({ id: modelId, name: modelId, label: `${preset.label}: ${modelId}` })
+          }
+        }
+      }
+    }
+    options[apiType] = models
+  }
+
+  ctx.body = options
 }
 
 export async function updateModelContext(ctx: any) {

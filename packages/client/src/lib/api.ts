@@ -1161,6 +1161,10 @@ export async function updateModelsConfig(params: {
   })
 }
 
+export async function getModelOptions(): Promise<Record<string, { id: string; name: string; label: string }[]>> {
+  return fetchJSON('/api/employee/models/options')
+}
+
 // ---------------------------------------------------------------------------
 // File manager (~/.openclaw)
 // ---------------------------------------------------------------------------
@@ -1464,9 +1468,9 @@ function profileToEmployee(p: HermesProfile): AIEmployee {
     // Nested persona object for other consumers
     persona: {
       description: p.persona_description || p.description || '',
-      personality: p.persona_tags || (p.personality ? [p.personality] : []),
+      personality: p.personality_tags || (p.personality ? [p.personality] : []),
       tone: p.persona_tone || '',
-      expertise: p.expertise_domains || p.keywords || [],
+      expertise: p.expertise_domains || [],
     },
     status: p.status || 'draft',
     is_core: false,
