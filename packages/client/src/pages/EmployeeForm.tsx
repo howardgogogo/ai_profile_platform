@@ -125,7 +125,7 @@ interface EmployeeFormData {
 export default function EmployeeForm() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const isEditMode = !!id
+  const isEditMode = !!(id && id !== 'new')
   const { showToast } = useToast()
 
   const [loading, setLoading] = useState(isEditMode)
@@ -232,11 +232,11 @@ export default function EmployeeForm() {
       // Each API call is independent so one failure doesn't block others
       listSkills()
         .then(skillsData => {
-          const visibleSkills = (skillsData || []).filter((s: any) => s.templateSkill || s.defaultEnabled)
+          const visibleSkills = (skillsData || []).filter((s: any) => !s.disabled && (s.templateSkill || s.defaultEnabled))
           const defaultEnabledSkillNames = new Set(
             visibleSkills.filter((s: any) => s.defaultEnabled).map((s: any) => s.name),
           )
-          setSkills(visibleSkills.map((s: any) => ({
+          const resultSkills = visibleSkills.map((s: any) => ({
             id: s.name,
             name: s.name,
             description: s.description || '',
@@ -245,7 +245,9 @@ export default function EmployeeForm() {
             disabled: s.disabled === true,
             defaultEnabled: s.defaultEnabled === true,
             templateSkill: s.templateSkill === true,
-          })))
+          }))
+          console.log('resultSkills==>', resultSkills)
+          setSkills(resultSkills)
           setSelectedSkills(defaultEnabledSkillNames)
         })
         .catch(err => console.error('Failed to load skills:', err))
@@ -283,7 +285,7 @@ export default function EmployeeForm() {
         ])
 
         // Set form data from employee
-        setFormData({
+        const form_data = {
           id: empData.id,
           name: empData.name,
           role: empData.role,
@@ -292,14 +294,16 @@ export default function EmployeeForm() {
           bio: empData.bio || '',
           persona_description: empData.persona_description || '',
           persona_tone: empData.persona_tone || '随和',
-          personality: (empData.personality_tags || []).join(', '),
-          expertise: (empData.expertise_domains || []).join(', '),
+          personality: (empData.persona.personality
+             || []).join(', '),
+          expertise: (empData.persona.expertise || []).join(', '),
           is_core: empData.is_core || false,
           status: empData.status || 'draft',
           provider_name: modelData.provider_name || fallbackDefaultModel?.provider || '',
           model_id: modelData.model_id || fallbackDefaultModel?.id || '',
           token_budget: modelData.token_budget?.toString() || '',
-        })
+        }
+        setFormData(form_data)
 
         // Map skills with enabled status (both enabled and disabled from employee.yaml)
         // empData.skills_preferences.enabled contains enabled skill names
@@ -317,6 +321,7 @@ export default function EmployeeForm() {
             icon: 'wrench',
             enabled: empEnabledSkillNames.has(s.name),
           }))
+          console.log('mappedSkills==>', mappedSkills)
         setSkills(mappedSkills)
         setSelectedSkills(empEnabledSkillNames)
 
@@ -697,6 +702,7 @@ export default function EmployeeForm() {
               icon: 'wrench',
               enabled: empEnabledSkillNames.has(s.name),
             }))
+            console.log('mappedSkills222==>', mappedSkills)
           setSkills(mappedSkills)
           setSelectedSkills(empEnabledSkillNames)
         }
