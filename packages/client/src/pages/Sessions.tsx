@@ -10,6 +10,7 @@ export default function Sessions() {
   const [detailLoading, setDetailLoading] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [employeeMap, setEmployeeMap] = useState<Record<string, { avatar: string; emoji: string; name: string }>>({})
+  const [employeesLoaded, setEmployeesLoaded] = useState(false)
 
   // Load employees for avatar mapping
   useEffect(() => {
@@ -24,6 +25,7 @@ export default function Sessions() {
       })
       setEmployeeMap(map)
     }).catch(() => {})
+    .finally(() => setEmployeesLoaded(true))
   }, [])
 
   const fetchSessionList = () => {
@@ -102,7 +104,9 @@ export default function Sessions() {
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
                       {/* Employee avatar */}
-                      {emp?.avatar ? (
+                      {!employeesLoaded ? (
+                        <div className="h-10 w-10 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
+                      ) : emp?.avatar ? (
                         <img
                           src={emp.avatar}
                           alt={emp.name}
@@ -172,6 +176,9 @@ export default function Sessions() {
               {(() => {
                 const employeeId = getAgentIdFromKey(selectedKey)
                 const emp = employeeMap[employeeId]
+                if (!employeesLoaded) {
+                  return <div className="h-8 w-8 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
+                }
                 return emp?.avatar ? (
                   <img
                     src={emp.avatar}

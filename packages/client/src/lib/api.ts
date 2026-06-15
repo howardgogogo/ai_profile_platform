@@ -71,6 +71,7 @@ export interface Session {
   created_at: string | null
   updated_at: string | null
   preview?: string
+  employeeId?: string
 }
 
 export interface ChatHistoryMessage {
@@ -408,6 +409,7 @@ export async function listSessions(): Promise<Session[]> {
     created_at: s.started_at ? new Date(s.started_at * 1000).toISOString() : null,
     updated_at: s.last_active ? new Date(s.last_active * 1000).toISOString() : null,
     preview: s.preview || null,
+    employeeId: s.employee_id || 'main',
   }))
 }
 
