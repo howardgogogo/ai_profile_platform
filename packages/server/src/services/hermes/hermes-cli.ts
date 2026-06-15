@@ -496,8 +496,8 @@ export async function getProfile(name: string): Promise<HermesProfileDetail> {
  * Create a new profile
  */
 export async function createProfile(name: string, _clone?: boolean): Promise<string> {
-  // Use --clone-from employee_template to copy config.yaml, SOUL.md from template
-  const args = ['profile', 'create', name, '--clone-from', 'employee_template']
+  // Use --template-from employee_template to copy config.yaml, SOUL.md without credentials/runtime state
+  const args = ['profile', 'create', name, '--template-from', 'employee_template']
 
   try {
     const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {

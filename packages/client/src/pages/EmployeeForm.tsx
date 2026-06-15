@@ -42,7 +42,6 @@ import {
   unbindEmployeeFromMCP,
   fetchJSON,
   listModels,
-  startGateway,
 } from '../lib/api'
 
 interface ModelChoice {
@@ -785,14 +784,6 @@ export default function EmployeeForm() {
             console.error('Failed to set model config:', err)
             errors.push('模型配置失败')
           }
-        }
-
-        // Start gateway for the new employee
-        try {
-          await startGateway(employeeId)
-        } catch (err: any) {
-          console.error('Failed to start gateway:', err)
-          errors.push('网关启动失败')
         }
 
         if (errors.length > 0) {

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, Edit, Loader2, Play, Pause, Trash2, Bot } from 'lucide-react'
-import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, deleteProfile, updateEmployee } from '../lib/api'
+import { listEmployees, getEmployeeContainerInfo, startEmployeeContainer, pauseEmployeeContainer, deleteEmployeeContainer, deleteEmployee, updateEmployee } from '../lib/api'
 import type { EmployeeContainerInfo } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
 import { useToast } from '../components/ToastProvider'
@@ -99,7 +99,6 @@ export default function EmployeeList() {
         console.warn('Failed to delete container:', e)
       }
       await deleteEmployee(employeeId)
-      await deleteProfile(employeeId)
       setEmployees(prev => prev.filter(emp => emp.id !== employeeId))
     } catch (err) {
       console.error('Failed to delete employee:', err)
