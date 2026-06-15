@@ -118,9 +118,13 @@ export default function Sessions() {
                         </div>
                       )}
                       <div className="flex-1 min-w-0">
-                        <h3 className="text-sm font-semibold text-text-primary truncate">
-                          {s.title || s.key.split(':').pop() || '未命名会话'}
-                        </h3>
+                        {!employeesLoaded ? (
+                          <div className="h-4 w-32 bg-bg-tertiary animate-pulse rounded mb-1 shrink-0" />
+                        ) : (
+                          <h3 className="text-sm font-semibold text-text-primary truncate">
+                            {s.title || s.key.split(':').pop() || '未命名会话'}
+                          </h3>
+                        )}
                         <p className="text-xs text-text-tertiary mt-0.5">
                           {s.key}
                         </p>

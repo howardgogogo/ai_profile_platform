@@ -1285,7 +1285,11 @@ export default function Chat() {
                                         ) : (
                                           <span className="text-xs">{emp?.emoji || '🤖'}</span>
                                         )}
-                                        <span className="text-xs font-medium text-text-primary truncate">{emp?.name || employeeId}</span>
+                                        {!employeesLoaded ? (
+                                          <div className="h-4 w-16 bg-bg-tertiary animate-pulse rounded shrink-0" />
+                                        ) : (
+                                          <span className="text-xs font-medium text-text-primary truncate">{emp?.name || employeeId}</span>
+                                        )}
                                       </div>
                                       <div className="text-[10px] text-text-tertiary truncate">
                                         {session.preview || session.title || '未命名会话'}
