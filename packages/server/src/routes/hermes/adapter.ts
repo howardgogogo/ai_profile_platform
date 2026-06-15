@@ -783,6 +783,12 @@ mcpRoutes.put('/api/employees/:employeeId/model', ctx => {
 
   writeProfileConfig(employeeId.toLowerCase(), config)
 
+  // Sync the matching custom_providers entry from global config so the
+  // profile has the latest base_url, api_key, and provider metadata.
+  syncCustomProvidersToProfiles().catch(err =>
+    logger.error(err, 'Failed to sync custom_providers after model config for "%s"', employeeId),
+  )
+
   restartGateway().catch(err => logger.error(err, 'Failed to restart gateway after model config'))
 
   ctx.body = { employee_id: employeeId, message: 'Model config updated' }
