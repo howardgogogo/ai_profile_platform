@@ -3,7 +3,7 @@ import { readdir, stat } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import YAML from 'js-yaml'
-import { getActiveProfileDir, getActiveConfigPath, getActiveEnvPath, getActiveAuthPath, getProfileEnvPath, getGlobalConfigPath, getHermesBase } from './hermes/hermes-profile'
+import { getActiveProfileDir, getActiveConfigPath, getActiveEnvPath, getActiveAuthPath, getProfileEnvPath, getGlobalConfigPath, getHermesBase, getAllProfileConfigs, getProfileDir } from './hermes/hermes-profile'
 import { logger } from './logger'
 
 // --- Provider env var mapping (from hermes providers.py HERMES_OVERLAYS + config.py) ---
@@ -325,3 +325,64 @@ export function buildModelGroups(config: Record<string, any>): { default: string
 // role's directory (read from `~/.hermes/active_profile`)
 // is exposed by getActiveProfileDir().
 export const getHermesDir = () => getHermesBase()
+
+/**
+ * Sync global custom_providers and model.base_url to all profile configs.
+ *
+ * When the admin updates model providers via the AI Models page, the changes are
+ * written to the global ~/.hermes/config.yaml only. Each profile has its own
+ * config.yaml that was snapshotted at creation time — this function pushes the
+ * latest global custom_providers and base_url into every profile.
+ *
+ * Call this after any global model config change (setConfigModel, adapter model PUT).
+ */
+export async function syncCustomProvidersToProfiles(globalConfig?: Record<string, any>): Promise<void> {
+  if (!globalConfig) {
+    try { globalConfig = await readGlobalConfigYaml() }
+    catch { return }
+  }
+
+  const globalProviders = Array.isArray(globalConfig.custom_providers)
+    ? globalConfig.custom_providers as any[]
+    : []
+
+  const profiles = getAllProfileConfigs()
+
+  for (const { name, path: profileConfigPath } of profiles) {
+    // Skip profiles that don't have a dedicated directory (legacy xiaoya at root)
+    const profileDir = getProfileDir(name)
+    if (profileDir === getHermesBase()) continue
+
+    try {
+      const raw = await readFile(profileConfigPath, 'utf-8')
+      const config = (YAML.load(raw) as Record<string, any>) || {}
+
+      // Sync custom_providers — use global list as source of truth
+      config.custom_providers = globalProviders.map((cp: any) => ({ ...cp }))
+
+      // Sync model.base_url from the matching custom provider
+      if (config.model && typeof config.model === 'object') {
+        const providerName = String(config.model.provider || '').trim()
+        if (providerName.startsWith('custom:')) {
+          const bareName = providerName.slice('custom:'.length)
+          const matched = globalProviders.find(
+            (cp: any) => cp?.name?.trim().toLowerCase().replace(/ /g, '-') === bareName,
+          )
+          if (matched?.base_url) {
+            config.model.base_url = matched.base_url
+          }
+        }
+      }
+
+      // Write back
+      const yamlStr = YAML.dump(config, {
+        lineWidth: -1,
+        noRefs: true,
+        quotingType: '"',
+      })
+      await writeFile(profileConfigPath, yamlStr, 'utf-8')
+    } catch (err: any) {
+      logger.error(err, 'Failed to sync custom_providers to profile "%s"', name)
+    }
+  }
+}

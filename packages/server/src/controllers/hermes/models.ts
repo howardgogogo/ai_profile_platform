@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { getActiveEnvPath, getActiveAuthPath, getAllProfileConfigs, getProfileDir } from '../../services/hermes/hermes-profile'
-import { readConfigYaml, writeConfigYaml, readGlobalConfigYaml, writeGlobalConfigYaml, fetchProviderModels, buildModelGroups, PROVIDER_ENV_MAP } from '../../services/config-helpers'
+import { readConfigYaml, writeConfigYaml, readGlobalConfigYaml, writeGlobalConfigYaml, fetchProviderModels, buildModelGroups, PROVIDER_ENV_MAP, syncCustomProvidersToProfiles } from '../../services/config-helpers'
 import { buildProviderModelMap, PROVIDER_PRESETS } from '../../shared/providers'
 import { getCopilotModelsDetailed, resolveCopilotOAuthToken, type CopilotModelMeta } from '../../services/hermes/copilot-models'
 import { readAppConfig } from '../../services/app-config'
@@ -413,6 +413,11 @@ export async function setConfigModel(ctx: any) {
     }
 
     await writeGlobalConfigYaml(config)
+
+    // Sync custom_providers to all profile configs so roles don't use stale data
+    syncCustomProvidersToProfiles(config).catch(err =>
+      console.error('[models] Failed to sync custom_providers to profiles:', err.message),
+    )
 
     ctx.body = { success: true }
   } catch (err: any) {
