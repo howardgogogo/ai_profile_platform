@@ -228,8 +228,8 @@ export default function FileManager() {
           <Loader2 size={28} className="animate-spin text-primary" />
         </div>
       ) : (
-        <div className="rounded-2xl border border-border-subtle bg-bg-secondary overflow-hidden">
-          <div className="grid grid-cols-[1fr_100px_160px_120px] gap-2 border-b border-border-subtle bg-bg-tertiary px-5 py-3 text-xs font-medium text-text-tertiary">
+        <div className="rounded-2xl border border-border-subtle bg-bg-secondary overflow-hidden md:overflow-x-auto">
+          <div className="hidden md:grid md:min-w-[720px] grid-cols-[1fr_100px_160px_120px] gap-2 border-b border-border-subtle bg-bg-tertiary px-5 py-3 text-xs font-medium text-text-tertiary">
             <span>名称</span>
             <span className="text-right">大小</span>
             <span className="text-right">修改时间</span>
@@ -244,24 +244,24 @@ export default function FileManager() {
                 const isPreviewing = previewFile?.name === entry.name
                 return (
                   <div key={entry.path}>
-                    <div className="grid grid-cols-[1fr_100px_160px_120px] gap-2 items-center px-5 py-3 hover:bg-bg-tertiary transition-colors">
+                    <div className="flex flex-col gap-3 border-b border-border-subtle px-4 py-4 hover:bg-bg-tertiary transition-colors last:border-b-0 md:grid md:min-w-[720px] md:grid-cols-[1fr_100px_160px_120px] md:items-center md:gap-2 md:px-5 md:py-3">
                       {/* Name */}
                       <button
                         onClick={() => isDir ? navigateTo(entry.path) : (isTextFile(entry) ? handlePreview(entry) : undefined)}
-                        className={`flex items-center gap-3 text-sm text-left ${isDir ? 'text-primary hover:underline' : isTextFile(entry) ? 'text-text-primary hover:text-primary' : 'text-text-tertiary cursor-default'}`}
+                        className={`flex min-w-0 items-center gap-3 text-sm text-left ${isDir ? 'text-primary hover:underline' : isTextFile(entry) ? 'text-text-primary hover:text-primary' : 'text-text-tertiary cursor-default'}`}
                       >
                         {isDir ? <Folder size={18} className="shrink-0 text-primary" /> : <FileText size={18} className="shrink-0 text-text-tertiary" />}
                         <span className="truncate">{entry.name}</span>
                       </button>
 
                       {/* Size */}
-                      <span className="text-right text-xs text-text-tertiary">{isDir ? '-' : formatSize(entry.size)}</span>
+                      <span className="text-left text-xs text-text-tertiary md:text-right">大小：{isDir ? '-' : formatSize(entry.size)}</span>
 
                       {/* Modified */}
-                      <span className="text-right text-xs text-text-tertiary">{formatDate(entry.modified)}</span>
+                      <span className="text-left text-xs text-text-tertiary md:text-right">修改：{formatDate(entry.modified)}</span>
 
                       {/* Actions */}
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex items-center justify-start gap-2 md:justify-end">
                         <button onClick={() => handleDownload(entry)} className="rounded-xl p-2 text-text-tertiary hover:text-primary hover:bg-primary/10 transition-colors" title={isDir ? '下载为 ZIP' : '下载'}>
                           <Download size={14} />
                         </button>

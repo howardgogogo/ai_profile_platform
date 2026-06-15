@@ -57,10 +57,10 @@ export default function Sessions() {
   }
 
   return (
-    <div className="flex gap-6 h-full">
+    <div className="flex flex-col gap-4 h-full p-3 sm:p-0 lg:flex-row lg:gap-6">
       {/* Left: session list */}
-      <div className={`flex-1 min-w-0 ${selectedKey ? 'max-w-[55%]' : ''}`}>
-        <div className="mb-6 flex items-start justify-between">
+      <div className={`flex-1 min-w-0 ${selectedKey ? 'lg:max-w-[55%]' : ''}`}>
+        <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold text-text-primary">会话历史</h1>
             <p className="mt-1 text-sm text-text-tertiary">查看所有 Agent 的对话记录</p>
@@ -84,7 +84,7 @@ export default function Sessions() {
             暂无会话记录
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {sessions.map(s => {
               const employeeId = getAgentIdFromKey(s.key)
               const emp = employeeMap[employeeId]
@@ -164,7 +164,7 @@ export default function Sessions() {
 
       {/* Right: detail panel */}
       {selectedKey && (
-        <div className="w-[45%] min-w-[360px] flex flex-col rounded-2xl border border-border-subtle bg-bg-secondary overflow-hidden">
+        <div className="w-full min-h-[360px] flex flex-col rounded-2xl border border-border-subtle bg-bg-secondary overflow-hidden lg:w-[45%] lg:min-w-[360px]">
           {/* Header */}
           <div className="px-5 py-3 border-b border-border-subtle flex items-center justify-between shrink-0">
             <div className="min-w-0 flex items-center gap-3">

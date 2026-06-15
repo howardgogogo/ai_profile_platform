@@ -536,7 +536,7 @@ export default function SystemSettings() {
       </div>
 
       {/* Messages - floating at top center of page */}
-      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-80">
+      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100] flex w-[calc(100vw-2rem)] max-w-80 flex-col gap-2">
         {error && (
           <div className="rounded-xl bg-error-bg px-4 py-3 text-sm text-error flex items-center gap-2 border border-error/20 shadow-lg">
             <AlertCircle size={16} />
@@ -1069,7 +1069,7 @@ export default function SystemSettings() {
               ) : logEntries.length === 0 ? (
                 <div className="flex items-center justify-center py-8 text-sm text-text-tertiary">暂无日志数据</div>
               ) : (
-                <div>
+                <div className="min-w-[720px]">
                   {logEntries
                       .filter((entry: any) => {
                         if (!logSearch) return true
@@ -1129,7 +1129,7 @@ export default function SystemSettings() {
       {/* Blacklist Modal */}
       {blacklistModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="rounded-2xl bg-bg-secondary border border-border-medium shadow-2xl w-[900px] max-h-[80vh] overflow-hidden">
+          <div className="mx-4 w-full max-w-[900px] rounded-2xl bg-bg-secondary border border-border-medium shadow-2xl max-h-[80vh] overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between">
               <h2 className="text-base font-semibold text-text-primary">黑名单规则管理</h2>
               <button
@@ -1154,7 +1154,7 @@ export default function SystemSettings() {
               {/* Blacklist Rule Form Modal */}
       {ruleModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="rounded-2xl bg-bg-secondary border border-border-medium shadow-2xl w-[600px] overflow-hidden">
+          <div className="mx-4 w-full max-w-[600px] rounded-2xl bg-bg-secondary border border-border-medium shadow-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between">
               <h2 className="text-base font-semibold text-text-primary">新增规则</h2>
               <button

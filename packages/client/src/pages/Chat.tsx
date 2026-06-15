@@ -1102,9 +1102,9 @@ export default function Chat() {
   }
 
   return (
-    <div className="flex h-full gap-4 p-4">
+    <div className="flex h-full flex-col gap-3 p-2 sm:gap-4 sm:p-4 lg:flex-row">
       {/* Left sidebar - Unified: New Chat + Search + History */}
-      <div className="w-64 bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight flex flex-col shrink-0 overflow-hidden shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]">
+      <div className={`${activeSessionKey ? 'hidden' : 'flex'} w-full bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight flex-col shrink-0 overflow-hidden shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] lg:flex lg:w-64`}>
         {/* Header - New Chat Button */}
         <div className="p-3 border-b border-border-subtle">
           <button
@@ -1512,11 +1512,32 @@ export default function Chat() {
       </div>
 
       {/* Chat area - Glass style consistent with sidebar */}
-      <div className="flex-1 flex flex-col min-w-0 bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight overflow-hidden shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]">
+      <div className={`${activeSessionKey ? 'flex' : 'hidden'} flex-1 flex-col min-w-0 bg-glass backdrop-blur-xl rounded-2xl border border-border-highlight overflow-hidden shadow-[0_8px_32px_rgba(20,10,5,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] lg:flex`}>
+        {activeSessionKey && (
+          <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2 lg:hidden">
+            <button
+              onClick={() => {
+                setActiveSessionKey(null)
+                setSearchParams({})
+              }}
+              className="flex items-center gap-2 rounded-xl bg-bg-secondary px-3 py-2 text-xs font-semibold text-text-secondary border border-border-subtle"
+            >
+              <ChevronRight size={14} className="rotate-180" />
+              历史
+            </button>
+            <button
+              onClick={handleNewSession}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-primary to-primary-dark px-3 py-2 text-xs font-semibold text-white shadow-md shadow-primary-shadow"
+            >
+              <Plus size={14} />
+              新建对话
+            </button>
+          </div>
+        )}
         {activeSessionKey ? (
           <>
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto px-5 py-4">
+            <div className="flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4">
               {chatLoading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 size={24} className="animate-spin text-primary" />
@@ -1551,7 +1572,7 @@ export default function Chat() {
                           </div>
                         )
                       )}
-                      <div className="flex flex-col items-start max-w-[75%]">
+                      <div className="flex flex-col items-start max-w-[88%] sm:max-w-[75%]">
                         <div
                           className={`rounded-2xl px-4 py-3 w-full ${
                             msg.role === 'user'
@@ -1643,7 +1664,7 @@ export default function Chat() {
                           </div>
                         )
                       })()}
-                      <div className="rounded-2xl px-4 py-3 bg-glass backdrop-blur-sm border border-border-highlight max-w-[75%]">
+                      <div className="rounded-2xl px-4 py-3 bg-glass backdrop-blur-sm border border-border-highlight max-w-[88%] sm:max-w-[75%]">
                         {transientToolName ? (
                           <div className="flex items-center gap-2 text-sm text-text-tertiary">
                             <Loader2 size={14} className="animate-spin" />
@@ -1674,7 +1695,7 @@ export default function Chat() {
 
             {/* Pending files preview */}
             {pendingFiles.length > 0 && (
-              <div className="px-5 pt-2 shrink-0">
+              <div className="px-3 pt-2 shrink-0 sm:px-5">
                 <div className="max-w-3xl mx-auto flex flex-wrap gap-2">
                   {pendingFiles.map(pf => (
                     <div
@@ -1714,8 +1735,8 @@ export default function Chat() {
             )}
 
             {/* Input */}
-            <div className="px-5 py-4 bg-glass backdrop-blur-sm border-t border-border-subtle">
-              <div className="max-w-3xl mx-auto flex items-center gap-3">
+            <div className="px-3 py-3 bg-glass backdrop-blur-sm border-t border-border-subtle sm:px-5 sm:py-4">
+              <div className="max-w-3xl mx-auto flex items-center gap-2 sm:gap-3">
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={sending}
