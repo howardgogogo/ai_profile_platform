@@ -319,6 +319,7 @@ export default function Chat() {
 
   // AI Employee selection (for avatar map in session list)
   const [employeeAvatarMap, setEmployeeAvatarMap] = useState<Record<string, { avatar: string; emoji: string; name: string }>>({})
+  const [employeesLoaded, setEmployeesLoaded] = useState(false)
 
   // History view
   const [conversations, setConversations] = useState<ConversationItem[]>([])
@@ -358,6 +359,8 @@ export default function Chat() {
       setEmployeeAvatarMap(avatarMap)
     } catch (err) {
       console.error('Failed to load employees:', err)
+    } finally {
+      setEmployeesLoaded(true)
     }
   }, [])
 
@@ -1271,7 +1274,9 @@ export default function Chat() {
                                   return (
                                     <>
                                       <div className="flex items-center gap-2 mb-1">
-                                        {emp?.avatar ? (
+                                        {!employeesLoaded ? (
+                                          <div className="h-5 w-5 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
+                                        ) : emp?.avatar ? (
                                           <img
                                             src={emp.avatar}
                                             alt={emp.name}
