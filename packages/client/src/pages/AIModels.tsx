@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Loader2, Plus, Trash2, X, Star, Edit2, Key, AlertCircle } from 'lucide-react'
-import { listModels, updateModelsConfig, getModelOptions } from '../lib/api'
+import { listModels, updateModelsConfig } from '../lib/api'
 import type { ModelChoice } from '../lib/api'
 import ConfirmModal from '../components/ConfirmModal'
 import { useToast } from '../components/ToastProvider'
@@ -63,8 +63,6 @@ export default function AIModels() {
   const [editingProvider, setEditingProvider] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const [modelOptions, setModelOptions] = useState<Record<string, { id: string; name: string; label: string }[]>>({})
-  const [modelOptionsLoading, setModelOptionsLoading] = useState(false)
   const [form, setForm] = useState<ProviderFormData>({
     name: '',
     baseUrl: '',
@@ -91,10 +89,6 @@ export default function AIModels() {
 
   useEffect(() => { reload() }, [])
 
-  useEffect(() => {
-    setModelOptionsLoading(true)
-    getModelOptions().then(setModelOptions).catch(() => setModelOptions({})).finally(() => setModelOptionsLoading(false))
-  }, [])
 
   const openAddPicker = () => {
     setEditingProvider(null)
@@ -415,34 +409,13 @@ export default function AIModels() {
 
               <div>
                 <label className="block text-xs font-medium text-text-tertiary mb-1.5">模型</label>
-                {modelOptionsLoading ? (
-                  <input
-                    type="text"
-                    value={form.models[0]?.id || ''}
-                    disabled
-                    placeholder="加载中..."
-                    className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-tertiary outline-none"
-                  />
-                ) : modelOptions[form.api]?.length ? (
-                  <select
-                    value={form.models[0]?.id || ''}
-                    onChange={e => setForm(f => ({ ...f, models: [{ id: e.target.value, name: e.target.value }] }))}
-                    className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                  >
-                    <option value="">选择模型...</option>
-                    {modelOptions[form.api].map(opt => (
-                      <option key={opt.id} value={opt.id}>{opt.label}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={form.models[0]?.id || ''}
-                    onChange={e => setForm(f => ({ ...f, models: [{ id: e.target.value, name: e.target.value }] }))}
-                    placeholder="模型 ID"
-                    className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                  />
-                )}
+                <input
+                  type="text"
+                  value={form.models[0]?.id || ''}
+                  onChange={e => setForm(f => ({ ...f, models: [{ id: e.target.value, name: e.target.value }] }))}
+                  placeholder="模型 ID"
+                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
               </div>
 
               {error && (
