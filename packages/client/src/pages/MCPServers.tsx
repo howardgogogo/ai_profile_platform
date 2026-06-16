@@ -566,9 +566,9 @@ export default function MCPServers() {
               <button
                 onClick={handleDelete}
                 disabled={deleting}
-                className="flex-1 rounded-xl gradient-red px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-shadow hover:shadow-lg hover:shadow-primary/25 transition-all disabled:opacity-50"
+                className="flex-1 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-shadow hover:shadow-lg hover:shadow-primary/25 transition-all disabled:opacity-50"
               >
-                {deleting ? '删除中...' : '删除'}
+                {deleting ? '删除中...' : '确认删除'}
               </button>
             </div>
           </div>

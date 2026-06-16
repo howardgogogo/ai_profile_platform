@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { listSkills, toggleSkill, deleteSkill, uploadSkillZip, downloadSkillUrl } from '../lib/api'
 import type { Skill } from '../lib/api'
 import { Zap, Loader2, Search, Download, Check, Upload, Trash2 } from 'lucide-react'
+import ConfirmModal from '../components/ConfirmModal'
 
 export default function SkillStore() {
   const [skills, setSkills] = useState<Skill[]>([])
@@ -15,6 +16,7 @@ export default function SkillStore() {
 
   // Delete state
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [confirmSkill, setConfirmSkill] = useState<Skill | null>(null)
 
   // Upload state
   const [uploading, setUploading] = useState(false)
@@ -58,8 +60,12 @@ export default function SkillStore() {
   }
 
   const handleDelete = async (skill: Skill) => {
-    if (deleting) return
-    if (!window.confirm(`确定要删除技能「${skill.name}」吗？`)) return
+    setConfirmSkill(skill)
+  }
+
+  const confirmDelete = async () => {
+    const skill = confirmSkill
+    if (!skill || deleting) return
     setDeleting(skill.name)
     setError('')
     try {
@@ -69,6 +75,7 @@ export default function SkillStore() {
       setError(err?.message || `删除技能「${skill.name}」失败`)
     } finally {
       setDeleting(null)
+      setConfirmSkill(null)
     }
   }
 
@@ -239,6 +246,22 @@ export default function SkillStore() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={confirmSkill !== null}
+        title="确认删除"
+        message={
+          <>
+            确定要删除技能「<span className="font-semibold text-text-primary">{confirmSkill?.name}</span>」吗？此操作不可撤销。
+          </>
+        }
+        confirmLabel="删除"
+        cancelLabel="取消"
+        variant="warning"
+        loading={deleting !== null}
+        onConfirm={confirmDelete}
+        onCancel={() => setConfirmSkill(null)}
+      />
     </div>
   )
 }
