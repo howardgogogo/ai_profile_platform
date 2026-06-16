@@ -1,9 +1,10 @@
 import { getEmployeeMetadata, saveEmployeeMetadata, deleteEmployeeMetadata, getAvatarRelativePath, saveAvatar, syncSoulMd, EmployeeMetadata, MCPService } from '../../services/hermes/employee-service'
 import { getProfileDir } from '../../services/hermes/hermes-profile'
 import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
-import { existsSync, createReadStream } from 'fs'
+import { existsSync, createReadStream, rmSync } from 'fs'
 import { join } from 'path'
 import { logger } from '../../services/logger'
+import { createFileProvider, resolveHermesPath, isSensitivePath, MAX_EDIT_SIZE } from '../../services/hermes/file-provider'
 
 function getAvatarUrl(profileName: string, token?: string): string | undefined {
   const avatarPath = getAvatarRelativePath(profileName)
@@ -155,13 +156,25 @@ export async function update(ctx: any) {
 export async function remove(ctx: any) {
   const { name } = ctx.params
   try {
+    // Stop the gateway before deleting the profile to release any locks/handles
+    const mgr = getGatewayManagerInstance()
+    if (mgr) {
+      try { await mgr.stop(name) } catch { /* ignore — gateway may not be running */ }
+    }
+
     const { deleteProfile } = await import('../../services/hermes/hermes-cli')
 
     // Delete profile directory (this also stops the gateway and removes the profile)
     const profileDeleted = await deleteProfile(name)
     if (!profileDeleted) {
-      // Profile directory may not exist (e.g., manually deleted), still try to remove metadata
-      logger.warn('[remove] Profile "%s" may not exist, removing metadata only', name)
+      // CLI delete may fail silently (e.g. hermes binary not found, profile dir locked).
+      // Fall back to manual removal to ensure the profile doesn't linger in the list.
+      logger.warn('[remove] CLI delete failed for "%s", falling back to manual rm', name)
+      const profileDir = getProfileDir(name)
+      if (existsSync(profileDir)) {
+        try { rmSync(profileDir, { recursive: true, force: true }) }
+        catch (e: any) { logger.error(e, '[remove] Manual rm also failed for "%s"', name) }
+      }
     }
 
     // Always try to delete employee metadata (harmless if already gone)
@@ -367,6 +380,132 @@ export async function removeMcpService(ctx: any) {
       ctx.status = 500
       ctx.body = { error: 'Failed to remove MCP service' }
     }
+  } catch (err: any) {
+    ctx.status = 500
+    ctx.body = { error: err.message }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// File upload / delete for employee workspace
+// ---------------------------------------------------------------------------
+
+function splitMultipart(raw: Buffer, boundary: Buffer): Buffer[] {
+  const parts: Buffer[] = []
+  let start = 0
+  while (true) {
+    const idx = raw.indexOf(boundary, start)
+    if (idx === -1) break
+    if (start > 0) {
+      parts.push(raw.subarray(start + 2, idx))
+    }
+    start = idx + boundary.length
+  }
+  return parts
+}
+
+/**
+ * POST /api/employee/employees/:name/filemanager/upload
+ */
+export async function uploadFile(ctx: any) {
+  const employeeName = ctx.params.name as string
+  const contentType = ctx.get('content-type') || ''
+
+  if (!contentType.startsWith('multipart/form-data')) {
+    ctx.status = 400
+    ctx.body = { error: 'Expected multipart/form-data', code: 'invalid_request' }
+    return
+  }
+
+  const boundary = '--' + contentType.split('boundary=')[1]
+  if (!boundary || boundary === '--undefined') {
+    ctx.status = 400
+    ctx.body = { error: 'Missing boundary', code: 'invalid_request' }
+    return
+  }
+
+  const chunks: Buffer[] = []
+  for await (const chunk of ctx.req) chunks.push(chunk)
+  const raw = Buffer.concat(chunks)
+
+  const boundaryBuf = Buffer.from(boundary)
+  const parts = splitMultipart(raw, boundaryBuf)
+  const provider = await createFileProvider()
+  const uploaded: { name: string; path: string }[] = []
+
+  for (const part of parts) {
+    const headerEnd = part.indexOf(Buffer.from('\r\n\r\n'))
+    if (headerEnd === -1) continue
+    const headerBuf = part.subarray(0, headerEnd)
+    const header = headerBuf.toString('utf-8')
+    const data = part.subarray(headerEnd + 4, part.length - 2)
+
+    let filename = ''
+    const filenameStarMatch = header.match(/filename\*=UTF-8''(.+)/i)
+    if (filenameStarMatch) {
+      filename = decodeURIComponent(filenameStarMatch[1])
+    } else {
+      const filenameMatch = header.match(/filename="([^"]+)"/)
+      if (!filenameMatch) continue
+      filename = filenameMatch[1]
+    }
+
+    if (data.length > MAX_EDIT_SIZE) {
+      ctx.status = 413
+      ctx.body = { error: `File ${filename} too large`, code: 'file_too_large' }
+      return
+    }
+
+    const targetDir = `workspace-${employeeName}/uploads`
+    const filePath = `${targetDir}/${filename}`
+    if (isSensitivePath(filePath)) {
+      ctx.status = 403
+      ctx.body = { error: `Cannot overwrite sensitive file: ${filename}`, code: 'permission_denied' }
+      return
+    }
+
+    const absPath = resolveHermesPath(filePath)
+    // Ensure parent directory exists
+    try { await provider.mkDir(absPath.substring(0, absPath.lastIndexOf('/'))) } catch { /* ignore */ }
+    await provider.writeFile(absPath, data)
+    uploaded.push({ name: filename, path: filePath })
+  }
+
+  ctx.body = { files: uploaded }
+}
+
+/**
+ * DELETE /api/employee/employees/:name/filemanager/delete
+ */
+export async function deleteFile(ctx: any) {
+  const employeeName = ctx.params.name as string
+  const { path: filePath } = (ctx.request as any).body || {}
+
+  if (!filePath || typeof filePath !== 'string') {
+    ctx.status = 400
+    ctx.body = { error: 'path is required', code: 'invalid_request' }
+    return
+  }
+
+  const expectedPrefix = `workspace-${employeeName}/`
+  if (!filePath.startsWith(expectedPrefix)) {
+    ctx.status = 403
+    ctx.body = { error: 'Cannot delete files outside employee workspace', code: 'forbidden' }
+    return
+  }
+
+  try {
+    const provider = await createFileProvider()
+    const absPath = resolveHermesPath(filePath)
+    const existed = await provider.exists(absPath)
+    if (!existed) {
+      ctx.status = 404
+      ctx.body = { error: 'File not found', code: 'not_found' }
+      return
+    }
+
+    await provider.deleteFile(absPath)
+    ctx.body = { ok: true }
   } catch (err: any) {
     ctx.status = 500
     ctx.body = { error: err.message }
