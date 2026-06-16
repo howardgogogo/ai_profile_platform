@@ -32,3 +32,9 @@ employeeRoutes.post('/api/employee/employees/:name/mcp', ctrl.addMcpService)
 
 // Remove MCP service
 employeeRoutes.delete('/api/employee/employees/:name/mcp/:serviceName', ctrl.removeMcpService)
+
+// Upload file to employee workspace
+employeeRoutes.post('/api/employee/employees/:name/filemanager/upload', ctrl.uploadFile)
+
+// Delete file from employee workspace
+employeeRoutes.delete('/api/employee/employees/:name/filemanager/delete', ctrl.deleteFile)

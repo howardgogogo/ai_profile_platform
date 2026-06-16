@@ -526,7 +526,7 @@ export async function createProfile(name: string, _clone?: boolean): Promise<str
 export async function deleteProfile(name: string): Promise<boolean> {
   try {
     await execFileAsync(HERMES_BIN, ['profile', 'delete', name, '--yes'], {
-      timeout: 10000,
+      timeout: 30000,
       ...execOpts,
     })
     return true
