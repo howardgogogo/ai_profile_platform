@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useState, useMemo, ReactNode } from 'react'
 import Toast from './Toast'
 
-type ToastType = 'success' | 'error'
+type ToastType = 'success' | 'error' | 'warning'
 
 interface ToastOptions {
   message: string

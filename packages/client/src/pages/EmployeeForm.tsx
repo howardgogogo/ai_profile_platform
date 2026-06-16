@@ -786,7 +786,9 @@ export default function EmployeeForm() {
           }
         }
 
-        if (errors.length > 0) {
+        if (result.gateway_error) {
+          showToast({ message: '角色创建成功，但网关启动失败！', type: 'warning' })
+        } else if (errors.length > 0) {
           showToast({ message: `员工创建成功，但以下配置失败：${errors.join(', ')}`, type: 'error' })
         } else {
           showToast({ message: '员工创建成功！', type: 'success' })

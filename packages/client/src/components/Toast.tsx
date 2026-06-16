@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { CheckCircle, AlertCircle, X } from 'lucide-react'
+import { CheckCircle, AlertCircle, AlertTriangle, X } from 'lucide-react'
 
-export type ToastType = 'success' | 'error'
+export type ToastType = 'success' | 'error' | 'warning'
 
 interface ToastProps {
   message: string
@@ -26,9 +26,11 @@ export default function Toast({ message, type, visible, onClose, duration = 3000
 
   if (!visible) return null
 
-  const icon = type === 'success' ? <CheckCircle size={18} /> : <AlertCircle size={18} />
+  const icon = type === 'success' ? <CheckCircle size={18} /> : type === 'warning' ? <AlertTriangle size={18} /> : <AlertCircle size={18} />
   const bgClass = type === 'success'
     ? 'bg-success-bg border-success/20 text-success'
+    : type === 'warning'
+    ? 'bg-yellow-50 border-yellow-300 text-yellow-700'
     : 'bg-error-bg border-error/20 text-error'
 
   return (
