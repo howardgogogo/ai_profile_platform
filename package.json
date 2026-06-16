@@ -66,6 +66,7 @@
   "dependencies": {
     "@tailwindcss/vite": "^4.3.0",
     "@vitejs/plugin-react": "^6.0.1",
+    "dotenv": "^17.4.2",
     "eventsource": "^4.1.0",
     "js-tiktoken": "^1.0.21",
     "ldap-authentication": "^4.0.4",

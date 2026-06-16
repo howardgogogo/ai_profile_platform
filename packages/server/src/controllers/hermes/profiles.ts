@@ -181,15 +181,12 @@ export async function create(ctx: any) {
       }
     }
 
+    let gatewayError: string | null = null
     const mgr = getGatewayManagerInstance()
     if (mgr) {
       try { await mgr.start(name) } catch (err: any) {
-        logger.error(err, 'Failed to start gateway for profile "%s"', name)
-        // 网关启动失败，回滚
-        await rollback(name, 'gateway start failed')
-        ctx.status = 500
-        ctx.body = { error: `Failed to start gateway: ${err.message}` }
-        return
+        logger.error(err, 'Failed to start gateway for profile "%s" (non-fatal, profile created successfully)', name)
+        gatewayError = err.message
       }
     }
 
@@ -250,6 +247,7 @@ export async function create(ctx: any) {
     ctx.body = {
       success: true,
       message: output.trim(),
+      gateway_error: gatewayError,
       strippedCredentials,
       disabledPlatforms,
       strippedConfigCredentials,
