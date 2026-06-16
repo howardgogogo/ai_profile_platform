@@ -525,7 +525,7 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 *</label>
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 <span className="text-red-500">*</span></label>
             <input
               type="text"
               value={name}
@@ -536,7 +536,7 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务消息 *</label>
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务消息 <span className="text-red-500">*</span></label>
             <textarea
               value={message}
               onChange={e => setMessage(e.target.value)}
@@ -782,7 +782,7 @@ function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (jo
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 *</label>
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务名称 <span className="text-red-500">*</span></label>
             <input
               type="text"
               value={name}
@@ -793,7 +793,7 @@ function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (jo
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务消息 *</label>
+            <label className="block text-xs font-medium text-text-tertiary mb-1.5">任务消息 <span className="text-red-500">*</span></label>
             <textarea
               value={message}
               onChange={e => setMessage(e.target.value)}
