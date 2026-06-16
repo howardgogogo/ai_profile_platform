@@ -198,6 +198,11 @@ function getAgentIdFromKey(key: string): string {
   return 'main'
 }
 
+function getEmployeeIdForSession(key: string, sessions: { key: string; employeeId?: string }[]): string {
+  const session = sessions.find(s => s.key === key)
+  return session?.employeeId || getAgentIdFromKey(key)
+}
+
 function getUploadDir(agentId: string): string {
   if (agentId === 'main') return 'workspace/uploads'
   return `workspace-${agentId}/uploads`
@@ -433,15 +438,6 @@ export default function Chat() {
     loadEmployees()
   }, [loadEmployeesCatalog, loadSessions, loadEmployees])
 
-  // Reload sessions when window gains focus (e.g. after profile switch via another mechanism)
-  useEffect(() => {
-    const onFocus = () => {
-      loadSessions()
-      fetchHistory(employeeFilter || undefined)
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [employeeFilter, loadSessions])
 
   useEffect(() => {
     if (!showAgentDropdown) return
@@ -467,7 +463,7 @@ export default function Chat() {
 
   useEffect(() => {
     let cancelled = false
-    const agentId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : undefined
+    const agentId = activeSessionKey ? getEmployeeIdForSession(activeSessionKey, sessions) : undefined
 
     const fetchSlashCommands = async () => {
       try {
@@ -831,7 +827,7 @@ export default function Chat() {
     setError('')
 
     try {
-      const agentId = getAgentIdFromKey(activeSessionKey || activeSessionKeyRef.current!)
+      const agentId = getEmployeeIdForSession(activeSessionKey || activeSessionKeyRef.current!, sessions)
       const uploadDir = getUploadDir(agentId)
 
       // Build ContentBlock[] for files
@@ -874,7 +870,7 @@ export default function Chat() {
       if (sessionKey) registerPendingSession(sessionKey, baselineAssistantCount)
 
       if (sessionKey) {
-        const agentId = getAgentIdFromKey(sessionKey)
+        const agentId = getEmployeeIdForSession(sessionKey, sessions)
         const profile = agentId === 'main' ? undefined : agentId
         // Send as ContentBlock[] with file/image references
         const hasFiles = contentBlocks.some(b => b.type === 'image' || b.type === 'file')
@@ -895,7 +891,7 @@ export default function Chat() {
     if (!isLoggedIn()) return
 
     // Extract profile (employeeId) from active session for multi-gateway routing
-    const agentId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : 'main'
+    const agentId = activeSessionKey ? getEmployeeIdForSession(activeSessionKey, sessions) : 'main'
     const profile = agentId === 'main' ? undefined : agentId
     const sessionId = activeSessionKey || activeSessionKeyRef.current
     const socket = connectChatSocket(profile, sessionId)
@@ -1560,7 +1556,7 @@ export default function Chat() {
               ) : (
                 <div className="space-y-4 max-w-3xl mx-auto">
                   {messages.map((msg, i) => {
-                    const employeeId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : null
+                    const employeeId = activeSessionKey ? getEmployeeIdForSession(activeSessionKey, sessions) : null
                     const emp = employeeId ? employeeAvatarMap[employeeId] : null
 
                     return (
@@ -1659,7 +1655,7 @@ export default function Chat() {
                   {sending && (
                     <div className="flex gap-3">
                       {(() => {
-                        const employeeId = activeSessionKey ? getAgentIdFromKey(activeSessionKey) : null
+                        const employeeId = activeSessionKey ? getEmployeeIdForSession(activeSessionKey, sessions) : null
                         const emp = employeeId ? employeeAvatarMap[employeeId] : null
                         return emp?.avatar ? (
                           <img

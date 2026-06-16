@@ -210,6 +210,17 @@ export function connectChatSocket(profile?: string, sessionId?: string): Socket 
         chatSocket?.emit('resume', { session_id: sessionId })
       }
     })
+
+    chatSocket.on('connect_error', (err: Error) => {
+      console.error('[chat-socket] connect_error:', err.message)
+      // Store the error so callers can check it
+      ;(chatSocket as any).__connectError = err.message
+    })
+
+    chatSocket.on('reconnect_error', (err: Error) => {
+      console.error('[chat-socket] reconnect_error:', err.message)
+      ;(chatSocket as any).__connectError = err.message
+    })
   }
   return chatSocket
 }
@@ -409,7 +420,7 @@ export async function listSessions(): Promise<Session[]> {
     created_at: s.started_at ? new Date(s.started_at * 1000).toISOString() : null,
     updated_at: s.last_active ? new Date(s.last_active * 1000).toISOString() : null,
     preview: s.preview || null,
-    employeeId: s.employee_id || 'main',
+    employeeId: (s.profile && s.profile !== 'default') ? s.profile : undefined,
   }))
 }
 
@@ -649,6 +660,13 @@ export async function sendChatMessage(
     const socket = connectChatSocket(profile)
     if (!socket) {
       reject(new Error('Not connected to chat server'))
+      return
+    }
+
+    // Check for a stored connection error (set by connect_error handler)
+    const connectError = (socket as any).__connectError
+    if (connectError && !socket.connected) {
+      reject(new Error(`Chat connection failed: ${connectError}`))
       return
     }
 
@@ -1502,8 +1520,8 @@ export async function createEmployee(data: {
   persona_expertise?: string[]
   status?: string
   is_core?: boolean
-}): Promise<{ id: string; name: string; message: string }> {
-  const created = await fetchJSON<{ id?: string; name?: string; message?: string }>('/api/employee/profiles', {
+}): Promise<{ id: string; name: string; message: string; gateway_error: string | null }> {
+  const created = await fetchJSON<{ id?: string; name?: string; message?: string; gateway_error?: string | null }>('/api/employee/profiles', {
     method: 'POST',
     body: JSON.stringify({ name: data.id }),
   })
@@ -1526,6 +1544,7 @@ export async function createEmployee(data: {
     id: data.id,
     name: data.name,
     message: created.message || 'Employee created successfully',
+    gateway_error: created.gateway_error || null,
   }
 }
 

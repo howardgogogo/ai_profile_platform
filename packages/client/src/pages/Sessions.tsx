@@ -88,7 +88,7 @@ export default function Sessions() {
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {sessions.map(s => {
-              const employeeId = getAgentIdFromKey(s.key)
+              const employeeId = s.employeeId || getAgentIdFromKey(s.key)
               const emp = employeeMap[employeeId]
               const isSelected = selectedKey === s.key
               return (
@@ -178,7 +178,8 @@ export default function Sessions() {
             <div className="min-w-0 flex items-center gap-3">
               {/* Employee avatar */}
               {(() => {
-                const employeeId = getAgentIdFromKey(selectedKey)
+                const session = sessions.find(s => s.key === selectedKey)
+                const employeeId = session?.employeeId || getAgentIdFromKey(selectedKey)
                 const emp = employeeMap[employeeId]
                 if (!employeesLoaded) {
                   return <div className="h-8 w-8 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
