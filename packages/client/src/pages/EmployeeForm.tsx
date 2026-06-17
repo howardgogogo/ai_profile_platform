@@ -437,10 +437,38 @@ export default function EmployeeForm() {
   }
 
   const handleSaveChannelConfig = async () => {
-    if (!configuringChannel || !id) return
+    if (!configuringChannel) return
+
+    // Validate required fields
+    const def = channelDefinitions[configuringChannel]
+    if (def?.fields) {
+      for (const field of def.fields) {
+        if (field.required && !configFormData[field.key]) {
+          showToast({ message: `请填写必填项：${field.label}`, type: 'error' })
+          return
+        }
+      }
+    }
 
     setConfigSaving(true)
     try {
+      // Create mode: buffer the config locally; it is persisted after the employee is created.
+      if (!isEditMode) {
+        setChannelConfigs(prev => ({
+          ...prev,
+          [configuringChannel]: {
+            channel_type: configuringChannel,
+            enabled: true,
+            config: { ...configFormData },
+          },
+        }))
+        setSelectedChannels(prev => new Set(prev).add(configuringChannel))
+        setConfiguringChannel(null)
+        showToast({ message: '配置已暂存，创建员工后生效', type: 'success' })
+        return
+      }
+
+      if (!id) return
       await saveEmployeeChannelConfig(id, configuringChannel, {
         enabled: true,
         config: configFormData,
@@ -762,10 +790,11 @@ export default function EmployeeForm() {
           }
         }
 
-        // Enable channels
+        // Enable channels (with any credentials configured in create mode)
         for (const channelId of selectedChannels) {
           try {
-            await saveEmployeeChannelConfig(employeeId, channelId, { enabled: true, config: {} })
+            const bufferedConfig = channelConfigs[channelId]?.config || {}
+            await saveEmployeeChannelConfig(employeeId, channelId, { enabled: true, config: bufferedConfig })
           } catch (err: any) {
             console.error('Failed to enable channel:', channelId, err)
             errors.push(`渠道 ${channelId} 启用失败`)
@@ -1312,7 +1341,7 @@ export default function EmployeeForm() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      {isEditMode && channelDefinitions[channel.id]?.fields?.length > 0 && selectedChannels.has(channel.id) && (
+                      {channelDefinitions[channel.id]?.fields?.length > 0 && selectedChannels.has(channel.id) && (
                         <button
                           type="button"
                           onClick={() => openChannelConfig(channel.id)}
