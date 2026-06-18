@@ -2,9 +2,31 @@ import { getEmployeeMetadata, saveEmployeeMetadata, deleteEmployeeMetadata, getA
 import { getProfileDir } from '../../services/hermes/hermes-profile'
 import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
 import { existsSync, createReadStream, rmSync } from 'fs'
-import { join } from 'path'
+import { join, resolve, normalize } from 'path'
 import { logger } from '../../services/logger'
-import { createFileProvider, resolveHermesPath, isSensitivePath, MAX_EDIT_SIZE } from '../../services/hermes/file-provider'
+import { createFileProvider, isSensitivePath, MAX_EDIT_SIZE } from '../../services/hermes/file-provider'
+
+/**
+ * Resolve a relative path to an absolute path under a specific employee's
+ * profile directory. Unlike resolveHermesPath (which always resolves against
+ * the active_profile), this targets the correct role's home so that uploaded
+ * files land in the directory where the employee's gateway actually runs.
+ */
+function resolveEmployeePath(employeeName: string, relativePath: string): string {
+  const homeDir = getProfileDir(employeeName)
+  if (!relativePath || relativePath === '.' || relativePath === '/') {
+    return homeDir
+  }
+  const n = normalize(relativePath).replace(/\\/g, '/')
+  if (n.startsWith('..') || n.includes('/../') || n.startsWith('/')) {
+    throw Object.assign(new Error('Invalid file path'), { code: 'invalid_path' })
+  }
+  const resolved = resolve(homeDir, n)
+  if (!resolved.startsWith(homeDir)) {
+    throw Object.assign(new Error('Path traversal detected'), { code: 'invalid_path' })
+  }
+  return resolved
+}
 
 function getAvatarUrl(profileName: string, token?: string): string | undefined {
   const avatarPath = getAvatarRelativePath(profileName)
@@ -464,7 +486,7 @@ export async function uploadFile(ctx: any) {
       return
     }
 
-    const absPath = resolveHermesPath(filePath)
+    const absPath = resolveEmployeePath(employeeName, filePath)
     // Ensure parent directory exists
     try { await provider.mkDir(absPath.substring(0, absPath.lastIndexOf('/'))) } catch { /* ignore */ }
     await provider.writeFile(absPath, data)
@@ -496,7 +518,7 @@ export async function deleteFile(ctx: any) {
 
   try {
     const provider = await createFileProvider()
-    const absPath = resolveHermesPath(filePath)
+    const absPath = resolveEmployeePath(employeeName, filePath)
     const existed = await provider.exists(absPath)
     if (!existed) {
       ctx.status = 404
