@@ -73,7 +73,7 @@ export default function CronJobs() {
   const handleToggle = async (job: CronJob) => {
     setTogglingId(job.id)
     try {
-      const updated = await toggleCronJob(job.id, !job.enabled)
+      const updated = await toggleCronJob(job.id, !job.enabled, job.profile)
       setJobs(prev => prev.map(j => j.id === job.id ? { ...j, ...updated } : j))
     } catch (err: any) {
       setError(err?.message || '切换状态失败')
@@ -85,7 +85,7 @@ export default function CronJobs() {
   const handleRun = async (job: CronJob) => {
     setRunningId(job.id)
     try {
-      await runCronJob(job.id)
+      await runCronJob(job.id, job.profile)
       await fetchJobs()
     } catch (err: any) {
       setError(err?.message || '执行失败')
@@ -98,7 +98,7 @@ export default function CronJobs() {
     if (!deleteTarget) return
     setDeleting(true)
     try {
-      await deleteCronJob(deleteTarget.id)
+      await deleteCronJob(deleteTarget.id, deleteTarget.profile)
       setJobs(prev => prev.filter(j => j.id !== deleteTarget.id))
       setDeleteTarget(null)
     } catch (err: any) {
@@ -681,7 +681,7 @@ function EditCronModal({ job, onEdited, onClose }: { job: CronJob; onEdited: (jo
       setEmployees(data.employees)
     }).catch(() => {})
     // Fetch full job details to get message (may fail if upstream is unavailable)
-    getCronJob(job.id).then(fullJob => {
+    getCronJob(job.id, job.profile).then(fullJob => {
       setName(fullJob.name || job.name || '')
       setMessage(fullJob.message || job.message || '')
       setScheduleType(fullJob.schedule_expr ? 'cron' : fullJob.schedule_every_ms ? 'every' : 'every')

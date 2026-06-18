@@ -1021,25 +1021,32 @@ export async function createCronJob(params: {
     headers,
     body: JSON.stringify(body),
   })
-  const job = data.job || data
-  return normalizeCronJob(job)
+  const job = normalizeCronJob(data.job || data)
+  if (profile) job.profile = profile
+  return job
 }
 
-export async function deleteCronJob(jobId: string): Promise<void> {
+export async function deleteCronJob(jobId: string, profile?: string): Promise<void> {
+  const headers: Record<string, string> = {}
+  if (profile) headers['x-hermes-profile'] = profile
   const res = await fetch(`${API_URL}/api/employee/cron/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',
     credentials: 'include',
+    headers,
   })
   if (!res.ok && res.status !== 204) {
     throw new Error(`Delete failed: ${res.status}`)
   }
 }
 
-export async function toggleCronJob(jobId: string, enabled: boolean): Promise<CronJob> {
+export async function toggleCronJob(jobId: string, enabled: boolean, profile?: string): Promise<CronJob> {
+  const headers: Record<string, string> = {}
+  if (profile) headers['x-hermes-profile'] = profile
   const data = await fetchJSON<any>(
     `/api/employee/cron/jobs/${encodeURIComponent(jobId)}/toggle`,
     {
       method: 'PUT',
+      headers,
       body: JSON.stringify({ enabled }),
     },
   )
@@ -1047,10 +1054,12 @@ export async function toggleCronJob(jobId: string, enabled: boolean): Promise<Cr
   return { id: jobId, enabled } as unknown as CronJob
 }
 
-export async function runCronJob(jobId: string): Promise<void> {
+export async function runCronJob(jobId: string, profile?: string): Promise<void> {
+  const headers: Record<string, string> = {}
+  if (profile) headers['x-hermes-profile'] = profile
   await fetchJSON<unknown>(
     `/api/employee/cron/jobs/${encodeURIComponent(jobId)}/run`,
-    { method: 'POST' },
+    { method: 'POST', headers },
   )
 }
 
@@ -1065,19 +1074,28 @@ export async function updateCronJob(jobId: string, params: {
   to?: string
   profile?: string
 }): Promise<CronJob> {
+  const { profile, ...body } = params
+  const headers: Record<string, string> = {}
+  if (profile) headers['x-hermes-profile'] = profile
   const data = await fetchJSON<any>(
     `/api/employee/cron/jobs/${encodeURIComponent(jobId)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(params),
+      headers,
+      body: JSON.stringify(body),
     },
   )
-  return data as CronJob
+  const result = normalizeCronJob(data.job || data)
+  if (profile) result.profile = profile
+  return result
 }
 
-export async function getCronJob(jobId: string): Promise<CronJob> {
+export async function getCronJob(jobId: string, profile?: string): Promise<CronJob> {
+  const headers: Record<string, string> = {}
+  if (profile) headers['x-hermes-profile'] = profile
   const data = await fetchJSON<any>(
     `/api/employee/cron/jobs/${encodeURIComponent(jobId)}`,
+    { headers },
   )
   const job = data.job || data
   return normalizeCronJob(job)
