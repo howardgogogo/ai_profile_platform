@@ -285,12 +285,15 @@ export async function getConfigModels(ctx: any) {
       const preset = PROVIDER_PRESETS.find((p: any) => p.value === providerKey)
       const defaultBaseUrl = preset?.base_url || ''
       const baseUrl = baseUrlEnv || defaultBaseUrl
+      const catalogModels = PROVIDER_MODEL_CATALOG[providerKey] || []
       if (baseUrl) {
         builtinProviders[providerKey] = {
           base_url: baseUrl,
           api_key: apiKey ? '****' : undefined,
           api_key_env: envMapping.api_key_env || undefined,
           base_url_env: envMapping.base_url_env || undefined,
+          models: catalogModels.map((m: string) => ({ id: m, name: m })),
+          label: preset?.label,
         }
       }
     }

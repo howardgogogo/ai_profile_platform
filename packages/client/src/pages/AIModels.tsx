@@ -104,7 +104,7 @@ export default function AIModels() {
       apiKey: '',
       models: provider.defaultModel ? [{ id: provider.defaultModel, name: provider.defaultModel }] : [{ id: '', name: '' }],
     })
-    setEditingProvider(provider.id)
+    setEditingProvider('custom:' + provider.id)
     setShowPicker(false)
     setShowForm(true)
   }
@@ -116,10 +116,9 @@ export default function AIModels() {
 
     setSaving(true)
     try {
-      // editingProvider keeps the full key (e.g. "custom:deepseek") but the form
-      // shows the cleaned name without the "custom:" prefix. Always send the
-      // "custom:" prefix on the new key so the backend doesn't mistake a renamed
-      // custom provider for a builtin one (which would wipe the entry).
+      // All providers are saved as "custom:name" entries. For builtin providers
+      // this creates an override; for custom providers it updates the entry.
+      // The backend stores everything under custom_providers in config.yaml.
       const cleanName = form.name.trim().replace(/^custom:/, '').trim()
       const newKey = 'custom:' + cleanName
       const newProviders = { ...configuredProviders }
@@ -178,7 +177,43 @@ export default function AIModels() {
     )
   }
 
-  const providersForCards = { ...configuredProviders }
+  // Merge builtin and custom providers into a single card per name.
+  // Cards are driven by configuredProviders (custom:* entries); builtin info is
+  // layered on top when a custom entry matches a known builtin key.
+  const providersForCards: Record<string, any> = {}
+
+  // 1. Add custom providers (configuredProviders has keys like "custom:anthropic")
+  for (const [key, cp] of Object.entries(configuredProviders)) {
+    if (!key.startsWith('custom:')) continue
+    const bareKey = key.slice('custom:'.length)
+    const builtinInfo = builtinProviders[bareKey]
+    const catalog = PROVIDER_CATALOG.find(p => p.id === bareKey)
+    const models: { id: string; name: string }[] =
+      cp.models && Array.isArray(cp.models)
+        ? cp.models
+        : (cp.model ? [{ id: cp.model, name: cp.model }] : [])
+
+    const isBuiltin = !!builtinInfo
+    const displayName = (builtinInfo as any)?.label || catalog?.name || cp.name || bareKey
+
+    providersForCards[key] = {
+      _builtin: isBuiltin,
+      _overridden: true,
+      _customKey: key,
+      _bareKey: bareKey,
+      name: displayName,
+      category: catalog?.category || 'custom',
+      base_url: cp.baseUrl ?? cp.base_url ?? (builtinInfo as any)?.base_url ?? '',
+      api_key: cp.apiKey ?? cp.api_key ?? (builtinInfo as any)?.api_key ?? '',
+      api: cp.api || catalog?.defaultApi || 'openai-completions',
+      models: models.length > 0 ? models : ((builtinInfo as any)?.models || []),
+      catalog: catalog || undefined,
+      _raw: cp,
+    }
+  }
+
+  // 2. Default model fallback: if the configured default model isn't in any card, add a
+  //    read-only builtin card for its provider so it's visible on the page.
   if (configuredModel) {
     const hasDefaultModelCard = Object.values(providersForCards).some((provider: any) =>
       Array.isArray(provider?.models) && provider.models.some((model: any) => model.id === configuredModel),
@@ -190,19 +225,34 @@ export default function AIModels() {
         provider: 'default',
       }
       const providerKey = normalizeProviderKey(defaultModel.provider)
-      const existingProvider = providersForCards[providerKey] || {}
-      const existingModels = Array.isArray(existingProvider.models) ? existingProvider.models : []
-      const builtinInfo = builtinProviders[providerKey]
-      providersForCards[providerKey] = {
-        ...existingProvider,
-        ...(builtinInfo?.base_url ? { base_url: builtinInfo.base_url } : {}),
-        ...(builtinInfo?.api_key ? { api_key: builtinInfo.api_key } : {}),
-        models: existingModels.some((model: any) => model.id === defaultModel.id)
+      const existingProvider = providersForCards[providerKey]
+      if (existingProvider) {
+        const existingModels = Array.isArray(existingProvider.models) ? existingProvider.models : []
+        existingProvider.models = existingModels.some((model: any) => model.id === defaultModel.id)
           ? existingModels
-          : [...existingModels, { id: defaultModel.id, name: defaultModel.name || defaultModel.id }],
+          : [...existingModels, { id: defaultModel.id, name: defaultModel.name || defaultModel.id }]
+      } else {
+        // Provider not in configuredProviders — create a read-only builtin card
+        const builtinInfo = builtinProviders[providerKey]
+        const catalog = PROVIDER_CATALOG.find(p => p.id === providerKey)
+        providersForCards[providerKey] = {
+          _builtin: true,
+          _overridden: false,
+          _bareKey: providerKey,
+          name: (builtinInfo as any)?.label || catalog?.name || providerKey,
+          category: catalog?.category || 'custom',
+          base_url: (builtinInfo as any)?.base_url || '',
+          api_key: (builtinInfo as any)?.api_key,
+          api_key_env: (builtinInfo as any)?.api_key_env,
+          base_url_env: (builtinInfo as any)?.base_url_env,
+          api: catalog?.defaultApi || 'openai-completions',
+          models: [{ id: defaultModel.id, name: defaultModel.name || defaultModel.id }],
+          catalog,
+        }
       }
     }
   }
+
   const providerNames = Object.keys(providersForCards)
   console.log('providerNames==>', providerNames)
   console.log('providersForCards==>', providersForCards)
@@ -237,7 +287,11 @@ export default function AIModels() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {providerNames.map(name => {
             const provider = providersForCards[name]
-            const catalog = PROVIDER_CATALOG.find(p => p.id === name)
+            const catalog = provider.catalog || PROVIDER_CATALOG.find(p => p.id === (provider._bareKey || name))
+            const isOverridden = provider._overridden
+            const isBuiltin = provider._builtin
+            const editKey = provider._customKey || ('custom:' + (provider._bareKey || name))
+            const deleteKey = provider._customKey
             return (
               <div key={name} className="rounded-2xl border border-border-subtle bg-bg-secondary p-6 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/10 transition-all">
                 <div className="flex items-start justify-between gap-3 mb-5">
@@ -246,38 +300,44 @@ export default function AIModels() {
                       {catalog?.icon || '⚙️'}
                     </div>
                     <div className="min-w-0">
-                      <h3 className="truncate text-sm font-semibold text-text-primary" title={catalog?.name || name}>{catalog?.name || name}</h3>
-                      <p className="truncate text-xs text-text-tertiary">{catalog ? CATEGORY_LABELS[catalog.category] : '自定义提供商'}</p>
+                      <h3 className="truncate text-sm font-semibold text-text-primary" title={provider.name || name}>{provider.name || name}</h3>
+                      <p className="truncate text-xs text-text-tertiary">
+                        {catalog ? CATEGORY_LABELS[catalog.category] : '自定义提供商'}
+                        {isBuiltin && !isOverridden && <span className="ml-1 text-[10px] text-text-tertiary/60">(内置)</span>}
+                        {isOverridden && <span className="ml-1 text-[10px] text-primary/70">(已自定义)</span>}
+                      </p>
                     </div>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-1">
                     <button
                       onClick={() => {
-                        setEditingProvider(name)
-                        const cleanName = name.startsWith('custom:') ? name.slice('custom:'.length) : name
+                        setEditingProvider(editKey)
+                        const cleanName = (provider._bareKey || name).replace(/^custom:/, '')
                         setForm({
                           name: cleanName,
                           baseUrl: provider.base_url || '',
                           api: provider.api || 'openai-completions',
                           apiKey: provider.api_key || '',
-                          models: provider.model
-                            ? [{ id: provider.model, name: provider.model }]
-                            : (Array.isArray(provider.models) && provider.models.length
-                                ? provider.models
-                                : [{ id: '', name: '' }]),
+                          models: Array.isArray(provider.models) && provider.models.length
+                            ? provider.models
+                            : [{ id: '', name: '' }],
                         })
                         setShowForm(true)
                       }}
                       className="rounded-xl p-2 text-text-tertiary hover:text-primary hover:bg-primary/10 transition-colors"
+                      title="编辑"
                     >
                       <Edit2 size={15} />
                     </button>
+                    {isOverridden && (
                     <button
-                      onClick={() => handleDeleteProvider(name)}
+                      onClick={() => handleDeleteProvider(deleteKey)}
                       className="rounded-xl p-2 text-text-tertiary hover:text-error hover:bg-error-bg transition-colors"
+                      title="删除自定义配置"
                     >
                       <Trash2 size={15} />
                     </button>
+                    )}
                   </div>
                 </div>
 
