@@ -1082,6 +1082,7 @@ export class ChatRunSocket {
                   if (last?.role === 'assistant' && last.finish_reason == null) {
                     last.finish_reason = 'tool_calls'
                   }
+                  const toolInput = parsed.input ?? parsed.arguments ?? parsed.args ?? null
                   msgs.push({
                     id: msgs.length + 1,
                     session_id,
@@ -1090,6 +1091,7 @@ export class ChatRunSocket {
                     content: '',
                     tool_call_id: parsed.tool_call_id || null,
                     tool_name: parsed.tool || parsed.name || null,
+                    tool_input: toolInput,
                     timestamp: Math.floor(Date.now() / 1000),
                   })
                   break
@@ -1259,13 +1261,18 @@ export class ChatRunSocket {
       }
     } catch (err: any) {
       const queueLen = session_id ? this.sessionMap.get(session_id)?.queue?.length ?? 0 : 0
+      // Distinguish gateway unreachable from other errors
+      const isConnectionError = err?.cause?.code === 'ECONNREFUSED' || err?.code === 'ECONNREFUSED' || String(err?.message || '').includes('ECONNREFUSED')
+      const errorMessage = isConnectionError
+        ? `Gateway 不可达，请检查 gateway 服务是否正在运行（${upstream}）`
+        : err.message
       if (session_id) {
         void this.markCompleted(socket, session_id, { event: 'run.failed' }).then(() => {
-          emit('run.failed', { event: 'run.failed', error: err.message, queue_remaining: queueLen })
+          emit('run.failed', { event: 'run.failed', error: errorMessage, queue_remaining: queueLen })
           if (queueLen > 0) this.dequeueNextQueuedRun(socket, session_id)
         })
       } else {
-        emit('run.failed', { event: 'run.failed', error: err.message })
+        emit('run.failed', { event: 'run.failed', error: errorMessage })
       }
     }
   }

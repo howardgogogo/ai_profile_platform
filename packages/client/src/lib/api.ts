@@ -85,6 +85,7 @@ export interface ChatHistoryMessage {
   tool_call_id?: string | null
   tool_calls?: unknown
   tool_name?: string | null
+  tool_input?: unknown
   finish_reason?: string | null
   reasoning?: string | null
   reasoning_details?: string | null
@@ -666,7 +667,14 @@ export async function sendChatMessage(
     // Check for a stored connection error (set by connect_error handler)
     const connectError = (socket as any).__connectError
     if (connectError && !socket.connected) {
-      reject(new Error(`Chat connection failed: ${connectError}`))
+      reject(new Error(`网关连接失败，请检查 gateway 是否正在运行: ${connectError}`))
+      return
+    }
+
+    // If socket is not connected and has no pending connection, reject early
+    // instead of waiting 30s for timeout (gateway is likely down)
+    if (!socket.connected && !socket.active) {
+      reject(new Error('网关未连接，请检查 gateway 服务是否正常'))
       return
     }
 

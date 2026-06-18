@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import {
   Plus,
   Send,
+  Square,
   Loader2,
   MessageSquare,
   Bot,
@@ -34,6 +35,7 @@ import {
   fetchJSON,
   listEmployees,
   connectChatSocket,
+  getChatSocket,
   visibleAssistantContent,
   visibleSessionMessages,
 } from '../lib/api'
@@ -221,6 +223,18 @@ function formatTime(isoOrTimestamp: string | number | null): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${time}`
 }
 
+function formatToolInput(input: unknown): string {
+  if (typeof input === 'string') return input
+  if (input && typeof input === 'object') {
+    try {
+      return JSON.stringify(input, null, 2)
+    } catch {
+      return String(input)
+    }
+  }
+  return String(input)
+}
+
 async function copyToClipboard(text: string): Promise<boolean> {
   // Prefer the async Clipboard API, but fall back to execCommand for
   // insecure contexts (http://, non-localhost) where navigator.clipboard
@@ -294,6 +308,7 @@ export default function Chat() {
     }, 150)
   }
   const [transientToolName, setTransientToolName] = useState('')
+  const [transientToolInput, setTransientToolInput] = useState<unknown>(null)
   const [workingSessions, setWorkingSessions] = useState<Set<string>>(new Set())
   const rawStreamTextRef = useRef('')
   const targetTextRef = useRef('')
@@ -748,7 +763,7 @@ export default function Chat() {
         setActiveSessionKey(null)
       }
     } catch (err: any) {
-      alert(err?.message || '删除失败')
+      showToast({ message: err?.message || '删除失败', type: 'error' })
     } finally {
       setDeletingSession(false)
       setDeleteSessionTarget(null)
@@ -767,7 +782,7 @@ export default function Chat() {
       setRenamingSessionKey(null)
       loadSessions()
     } catch (err: any) {
-      alert(err?.message || '重命名失败')
+      showToast({ message: err?.message || '重命名失败', type: 'error' })
     }
   }
 
@@ -817,6 +832,14 @@ export default function Chat() {
     if (imageFiles.length > 0) {
       addFiles(imageFiles)
     }
+  }
+
+  const handleStop = () => {
+    const sessionKey = activeSessionKey || activeSessionKeyRef.current
+    if (!sessionKey || !sending) return
+    const socket = getChatSocket()
+    if (!socket) return
+    socket.emit('abort', { session_id: sessionKey })
   }
 
   const handleSend = async () => {
@@ -923,6 +946,7 @@ export default function Chat() {
       if (data.session_id === currentKey || !currentKey) {
         setStreamingText('')
         setTransientToolName('')
+        setTransientToolInput(null)
         setSending(true)
       }
       // Track all working sessions regardless of current view
@@ -939,6 +963,7 @@ export default function Chat() {
         const visibleText = visibleAssistantContent(nextText, { streaming: true })
         rawStreamTextRef.current = nextText
         setTransientToolName('')
+        setTransientToolInput(null)
         setStreamingText(visibleText)
       }
     }
@@ -991,7 +1016,10 @@ export default function Chat() {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
       setStreamingText('')
-      setTransientToolName(data.tool || data.name || '调用工具')
+      const toolName = data.tool || data.name || '调用工具'
+      const toolInput = data.input ?? data.arguments ?? data.args ?? null
+      setTransientToolName(toolName)
+      setTransientToolInput(toolInput)
       setSending(true)
     }
 
@@ -1010,6 +1038,25 @@ export default function Chat() {
       setWorkingSessions(prev => new Set(prev).add(data.session_id))
     }
 
+    const handleAbortCompleted = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+
+      setWorkingSessions(prev => {
+        const next = new Set(prev)
+        next.delete(data.session_id)
+        return next
+      })
+
+      if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+      setStreamingText('')
+      setTransientToolName('')
+      setSending(false)
+      sseCompletedRef.current = true
+
+      loadSessionMessages(currentKey).then(setMessages).catch(() => {})
+    }
+
     socket.on('resumed', handleResumed)
     socket.on('run.started', handleRunStarted)
     socket.on('message.delta', handleMessageDelta)
@@ -1019,6 +1066,7 @@ export default function Chat() {
     socket.on('run.error', handleRunError)
     socket.on('run.failed', handleRunError)
     socket.on('run.queued', handleRunQueued)
+    socket.on('abort.completed', handleAbortCompleted)
 
     return () => {
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
@@ -1032,6 +1080,7 @@ export default function Chat() {
       socket.off('run.error', handleRunError)
       socket.off('run.failed', handleRunError)
       socket.off('run.queued', handleRunQueued)
+      socket.off('abort.completed', handleAbortCompleted)
     }
   }, [activeSessionKey])
 
@@ -1582,7 +1631,7 @@ export default function Chat() {
                           className={`rounded-2xl px-4 py-3 w-full ${
                             msg.role === 'user'
                               ? 'gradient-primary text-white shadow-lg shadow-primary-shadow'
-                              : 'bg-glass backdrop-blur-sm border border-border-highlight text-text-primary'
+                              : 'bg-bg-tertiary border border-border-subtle text-text-primary'
                           }`}
                         >
                           {msg.role === 'user' ? (
@@ -1669,11 +1718,18 @@ export default function Chat() {
                           </div>
                         )
                       })()}
-                      <div className="rounded-2xl px-4 py-3 bg-glass backdrop-blur-sm border border-border-highlight max-w-[88%] sm:max-w-[75%]">
+                      <div className="rounded-2xl px-4 py-3 bg-bg-tertiary border border-border-subtle max-w-[88%] sm:max-w-[75%]">
                         {transientToolName ? (
-                          <div className="flex items-center gap-2 text-sm text-text-tertiary">
-                            <Loader2 size={14} className="animate-spin" />
-                            正在调用 {transientToolName}...
+                          <div className="text-sm text-text-tertiary break-all">
+                            <div className="flex items-center gap-2">
+                              <Loader2 size={14} className="animate-spin shrink-0" />
+                              <span>正在调用 {transientToolName}</span>
+                            </div>
+                            {transientToolInput != null && (
+                              <div className="mt-2 text-xs text-text-tertiary/70 bg-bg-secondary/50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+                                {formatToolInput(transientToolInput)}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="flex items-center gap-2 text-sm text-text-tertiary">
@@ -1827,18 +1883,28 @@ export default function Chat() {
                     onPaste={handlePaste}
                     placeholder={pendingFiles.length > 0 ? '添加说明（可选）...' : '输入消息，可粘贴图片，输入 / 可选命令...'}
                     rows={1}
-                    className="w-full rounded-xl bg-glass backdrop-blur-sm border border-border-highlight px-4 py-2 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none max-h-32"
+                    className="w-full rounded-xl bg-glass backdrop-blur-sm border border-border-highlight px-4 py-2 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none max-h-32 shadow-md"
                     style={{ height: '44px' }}
                     disabled={sending}
                   />
                 </div>
-                <button
-                  onClick={handleSend}
-                  disabled={!hasContent || sending}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl gradient-primary text-white shadow-lg shadow-primary-shadow hover:shadow-xl hover:shadow-primary/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
-                </button>
+                {sending ? (
+                  <button
+                    onClick={handleStop}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-lg shadow-orange-500/25 hover:from-orange-600 hover:to-amber-600 hover:shadow-xl hover:shadow-orange-500/30 transition-all"
+                    title="停止生成"
+                  >
+                    <Square size={16} fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleSend}
+                    disabled={!hasContent}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl gradient-primary text-white shadow-lg shadow-primary-shadow hover:shadow-xl hover:shadow-primary/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Send size={18} />
+                  </button>
+                )}
               </div>
             </div>
           </>
