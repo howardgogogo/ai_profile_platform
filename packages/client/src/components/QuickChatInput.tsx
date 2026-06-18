@@ -72,6 +72,9 @@ export default function QuickChatInput({ employee, onSubmit, onClose }: QuickCha
 
           {/* Action Bar */}
           <div className="flex items-center justify-between mt-3">
+            <span className="text-xs text-text-tertiary">
+              按 Enter 发送，Shift + Enter 换行
+            </span>
             <div className="flex items-center gap-2">
               <button
                 disabled={sending}
@@ -80,22 +83,19 @@ export default function QuickChatInput({ employee, onSubmit, onClose }: QuickCha
               >
                 <Paperclip size={16} />
               </button>
-              <span className="text-xs text-text-tertiary">
-                按 Enter 发送，Shift + Enter 换行
-              </span>
+              <button
+                onClick={handleSubmit}
+                disabled={!message.trim() || sending}
+                className="flex items-center gap-2 rounded-xl gradient-primary px-5 py-2 text-sm font-semibold text-white shadow-md hover:shadow-lg hover:shadow-primary/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {sending ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Send size={16} />
+                )}
+                发送
+              </button>
             </div>
-            <button
-              onClick={handleSubmit}
-              disabled={!message.trim() || sending}
-              className="flex items-center gap-2 rounded-xl gradient-primary px-5 py-2 text-sm font-semibold text-white shadow-md hover:shadow-lg hover:shadow-primary/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {sending ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : (
-                <Send size={16} />
-              )}
-              发送
-            </button>
           </div>
         </div>
       </div>

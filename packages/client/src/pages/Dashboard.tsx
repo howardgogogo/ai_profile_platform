@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { Loader2 } from 'lucide-react'
 import AIStaffCarousel from '../components/AIStaffCarousel'
 import type { AIEmployee as AIAutoEmployee } from '../types/aistaff'
-import { listEmployees, sendChatMessage } from '../lib/api'
+import { listEmployees, sendChatMessage, uploadFileToWorkspace } from '../lib/api'
+import { useToast } from '../components/ToastProvider'
 import { useNavigate } from 'react-router-dom'
 
 interface APIEmployee {
@@ -39,6 +40,7 @@ function adaptEmployee(emp: APIEmployee): AIAutoEmployee {
 
 export default function Dashboard() {
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [loading, setLoading] = useState(true)
   const [employees, setEmployees] = useState<AIAutoEmployee[]>([])
 
@@ -57,14 +59,14 @@ export default function Dashboard() {
       .finally(() => setLoading(false))
   }, [])
 
-  const handleQuickChat = async (employee: AIAutoEmployee, message: string) => {
+  const handleQuickChat = async (employee: AIAutoEmployee, input: string | any[]) => {
     const sessionKey = `agent:${employee.id}:session-${Date.now()}`
     try {
-      await sendChatMessage(sessionKey, message, employee.id)
+      await sendChatMessage(sessionKey, input, employee.id)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error('Chat failed:', msg)
-      alert(`发送消息失败: ${msg}`)
+      showToast({ message: `发送消息失败: ${msg}`, type: 'error' })
       return
     }
     navigate(`/chat?session=${sessionKey}`)
@@ -88,7 +90,7 @@ export default function Dashboard() {
 
   return (
     <div className="h-full w-full px-6 py-4">
-      <AIStaffCarousel employees={employees} onQuickChat={handleQuickChat} />
+      <AIStaffCarousel employees={employees} onQuickChat={handleQuickChat} uploadFile={uploadFileToWorkspace} />
     </div>
   )
 }

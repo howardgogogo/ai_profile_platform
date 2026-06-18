@@ -1,16 +1,31 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { ChevronLeft, ChevronRight, Send, Loader2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Send, Loader2, Paperclip, X, FileText } from 'lucide-react'
 import type { AIEmployee } from '../types/aistaff'
 import { PRESET_EMPLOYEES } from '../types/aistaff'
 
+interface PendingFile {
+  id: string
+  file: File
+  name: string
+  isImage: boolean
+  previewUrl?: string
+}
+
+type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; name: string; path: string; media_type: string }
+  | { type: 'file'; name: string; path: string; media_type?: string }
+
 interface AIStaffCarouselProps {
   employees?: AIEmployee[]
-  onQuickChat?: (employee: AIEmployee, message: string) => Promise<void>
+  onQuickChat?: (employee: AIEmployee, input: string | ContentBlock[]) => Promise<void>
+  uploadFile?: (file: File, targetDir: string, employeeId?: string) => Promise<{ name: string; path: string }>
 }
 
 export default function AIStaffCarousel({
   employees = PRESET_EMPLOYEES,
-  onQuickChat
+  onQuickChat,
+  uploadFile,
 }: AIStaffCarouselProps) {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [isAutoPlaying, setIsAutoPlaying] = useState(true)
@@ -19,16 +34,28 @@ export default function AIStaffCarousel({
   const [sending, setSending] = useState(false)
   const [slideDir, setSlideDir] = useState<'left' | 'right'>('right')
   const [isTransitioning, setIsTransitioning] = useState(false)
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
+  const pendingFilesRef = useRef<PendingFile[]>([])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Keep ref in sync for callbacks that can't include pendingFiles in deps
+  useEffect(() => {
+    pendingFilesRef.current = pendingFiles
+  }, [pendingFiles])
 
   const goToSlide = useCallback((index: number, fromUser = false) => {
     if (isTransitioning) return
     // Determine direction for animation
     setSlideDir(index > currentIndex ? 'right' : 'left')
     setIsTransitioning(true)
-    // Clear input when switching to a different card
+    // Clear input and pending files when switching to a different card
     if (index !== currentIndex) {
       setMessage('')
+      pendingFilesRef.current.forEach(pf => {
+        if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl)
+      })
+      setPendingFiles([])
     }
     setCurrentIndex(index)
     // Only pause autoplay if user explicitly interacted (clicked nav arrow), not from auto-advance
@@ -60,11 +87,35 @@ export default function AIStaffCarousel({
   }, [currentIndex])
 
   const handleSend = async () => {
-    if (!message.trim() || sending || !onQuickChat) return
+    if ((!message.trim() && pendingFiles.length === 0) || sending || !onQuickChat) return
     setSending(true)
     try {
-      await onQuickChat(currentEmployee, message.trim())
+      const employee = currentEmployee
+
+      if (pendingFiles.length > 0 && uploadFile) {
+        const uploadDir = `workspace-${employee.id}/uploads`
+        const contentBlocks: ContentBlock[] = []
+        if (message.trim()) {
+          contentBlocks.push({ type: 'text', text: message.trim() })
+        }
+        for (const pf of pendingFiles) {
+          const result = await uploadFile(pf.file, uploadDir, employee.id)
+          if (pf.isImage) {
+            contentBlocks.push({ type: 'image', name: pf.name, path: result.path, media_type: pf.file.type })
+          } else {
+            contentBlocks.push({ type: 'file', name: pf.name, path: result.path, media_type: pf.file.type })
+          }
+        }
+        await onQuickChat(employee, contentBlocks)
+      } else {
+        await onQuickChat(employee, message.trim())
+      }
+
       setMessage('')
+      pendingFiles.forEach(pf => {
+        if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl)
+      })
+      setPendingFiles([])
     } finally {
       setSending(false)
     }
@@ -76,6 +127,48 @@ export default function AIStaffCarousel({
       handleSend()
     }
   }
+
+  const isImageFile = (file: File) => file.type.startsWith('image/')
+
+  const addFiles = (files: File[]) => {
+    const newPending: PendingFile[] = files.map(file => {
+      const isImg = isImageFile(file)
+      const pf: PendingFile = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, name: file.name, isImage: isImg }
+      if (isImg) pf.previewUrl = URL.createObjectURL(file)
+      return pf
+    })
+    setPendingFiles(prev => [...prev, ...newPending])
+  }
+
+  const removePendingFile = (id: string) => {
+    setPendingFiles(prev => {
+      const removed = prev.find(f => f.id === id)
+      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
+      return prev.filter(f => f.id !== id)
+    })
+  }
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files) return
+    addFiles(Array.from(files))
+    e.target.value = ''
+  }
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    const imageFiles: File[] = []
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile()
+        if (file) imageFiles.push(file)
+      }
+    }
+    if (imageFiles.length > 0) addFiles(imageFiles)
+  }
+
+  const hasContent = message.trim() || pendingFiles.length > 0
 
   const currentEmployee = employees[currentIndex]
 
@@ -187,6 +280,32 @@ export default function AIStaffCarousel({
             {/* Chat Input - Glass style consistent with sidebar */}
             {onQuickChat && (
               <div className="w-full max-w-2xl">
+                {/* Pending files preview */}
+                {pendingFiles.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mb-3">
+                    {pendingFiles.map(pf => (
+                      <div key={pf.id} className="relative group rounded-xl bg-glass backdrop-blur-sm border border-border-highlight overflow-hidden shadow-sm">
+                        {pf.isImage && pf.previewUrl ? (
+                          <div className="relative">
+                            <img src={pf.previewUrl} alt={pf.name} className="h-12 w-12 object-cover" />
+                          </div>
+                        ) : (
+                          <div className="h-10 flex items-center gap-2 px-3">
+                            <FileText size={14} className="text-orange-500 shrink-0" />
+                            <span className="text-xs text-text-primary truncate max-w-[100px]">{pf.name}</span>
+                          </div>
+                        )}
+                        <button
+                          onClick={() => removePendingFile(pf.id)}
+                          className="absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex items-center gap-3
                   bg-glass backdrop-blur-xl rounded-2xl
                   px-5 py-3 border border-border-highlight
@@ -207,34 +326,53 @@ export default function AIStaffCarousel({
                     value={message}
                     onChange={e => setMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
+                    onPaste={handlePaste}
                     onFocus={() => setIsInputFocused(true)}
                     onBlur={() => setIsInputFocused(false)}
-                    placeholder={`输入消息，与 ${currentEmployee.name} 对话...`}
+                    placeholder={pendingFiles.length > 0 ? '添加说明（可选）...' : `输入消息，与 ${currentEmployee.name} 对话...`}
                     rows={1}
                     className="flex-1 bg-transparent text-text-primary placeholder:text-text-tertiary
                       outline-none resize-none text-sm leading-relaxed font-medium"
                   />
+                  {/* Hidden file input */}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    onChange={handleFileSelect}
+                    className="sr-only"
+                  />
                   {/* Send Button */}
-                  <button
-                    onClick={handleSend}
-                    disabled={!message.trim() || sending}
-                    className="flex items-center gap-2 rounded-2xl
-                      bg-gradient-to-r from-orange-500 to-amber-500
-                      px-5 py-2.5 text-sm font-bold text-white
-                      shadow-lg shadow-orange-500/30
-                      hover:shadow-xl hover:shadow-orange-500/40 hover:scale-105
-                      active:scale-95
-                      transition-all duration-200
-                      disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100
-                      cursor-pointer shrink-0"
-                  >
-                    {sending ? (
-                      <Loader2 size={17} className="animate-spin" />
-                    ) : (
-                      <Send size={17} strokeWidth={2.5} />
-                    )}
-                    <span>发送</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={sending}
+                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-bg-tertiary text-text-tertiary hover:text-orange-500 hover:bg-orange-50 transition-all disabled:opacity-50"
+                      title="上传附件（图片/文件）"
+                    >
+                      <Paperclip size={17} />
+                    </button>
+                    <button
+                      onClick={handleSend}
+                      disabled={!hasContent || sending}
+                      className="flex items-center gap-2 rounded-2xl
+                        bg-gradient-to-r from-orange-500 to-amber-500
+                        px-5 py-2.5 text-sm font-bold text-white
+                        shadow-lg shadow-orange-500/30
+                        hover:shadow-xl hover:shadow-orange-500/40 hover:scale-105
+                        active:scale-95
+                        transition-all duration-200
+                        disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100
+                        cursor-pointer shrink-0"
+                    >
+                      {sending ? (
+                        <Loader2 size={17} className="animate-spin" />
+                      ) : (
+                        <Send size={17} strokeWidth={2.5} />
+                      )}
+                      <span>发送</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
