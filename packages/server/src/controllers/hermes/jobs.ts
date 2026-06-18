@@ -124,7 +124,7 @@ export async function create(ctx: Context) {
     transformed.schedule = body.cron_expr
     delete transformed.cron_expr
   } else if (body.at_iso && !body.schedule) {
-    transformed.schedule = `at ${body.at_iso}`
+    transformed.schedule = body.at_iso
     delete transformed.at_iso
   }
 
