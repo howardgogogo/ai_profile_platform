@@ -373,8 +373,30 @@ export class GatewayManager {
    *   2. 系统 TCP bind 测试 → 检测外部进程占用
    *   3. 冲突则从 base+1 递增找空闲端口，写入 config.yaml
    */
+  /**
+   * 从 gateways 和 allocatedPorts 中同步移除 gateway
+   * （确保端口清理一致，避免已死进程占用 allocatedPorts 导致重启失败）
+   */
+  private unregisterGateway(name: string): void {
+    const gw = this.gateways.get(name)
+    if (gw) {
+      this.allocatedPorts.delete(gw.port)
+      logger.debug('Unregistered gateway "%s" (port %d freed from allocatedPorts)', name, gw.port)
+    }
+    this.gateways.delete(name)
+  }
+
   private async resolvePort(name: string): Promise<{ port: number; host: string }> {
     let { port, host } = this.readProfilePort(name)
+
+    // 清理已死进程占用的 allocatedPorts 和 gateways 记录
+    for (const [gwName, gw] of Array.from(this.gateways.entries())) {
+      if (!this.isProcessAlive(gw.pid)) {
+        this.allocatedPorts.delete(gw.port)
+        this.gateways.delete(gwName)
+        logger.debug('Cleaned up dead gateway "%s" (PID: %d, port: %d)', gwName, gw.pid, gw.port)
+      }
+    }
 
     // 收集已占用端口：正在运行的网关 + 本次启动已分配的端口
     const usedPorts = new Set<number>(this.allocatedPorts)
@@ -529,7 +551,7 @@ export class GatewayManager {
     }
 
     // 未运行或端口不匹配
-    this.gateways.delete(name)
+    this.unregisterGateway(name)
     return { profile: name, port, host, url, running: false }
   }
 
@@ -696,7 +718,7 @@ export class GatewayManager {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       if (!(await this.checkHealth(url, 1000))) {
-        this.gateways.delete(name)
+        this.unregisterGateway(name)
         this.emitStatus(name, false)
         logger.info('Stopped gateway for profile "%s"', name)
         return
@@ -704,7 +726,7 @@ export class GatewayManager {
       await new Promise(r => setTimeout(r, 300))
     }
     // 超时也清理
-    this.gateways.delete(name)
+    this.unregisterGateway(name)
     this.emitStatus(name, false)
     logger.warn('Stopped gateway for profile "%s" (timeout)', name)
   }
