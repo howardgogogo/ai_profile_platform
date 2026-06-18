@@ -422,31 +422,14 @@ mcpRoutes.delete('/api/employees/:employeeId/skills/:skillName', async ctx => {
   }
 })
 
-// Employee channel definitions - return globally configured channels for this employee
+// Employee channel definitions - return all available channel definitions.
+// These are global (CHANNEL_DEFINITIONS) and do not depend on a specific
+// employee's config.yaml, so they are returned even when the employee does
+// not yet exist (e.g. employeeId === 'new'). This lets the create-employee
+// form show channel fields and buffer credentials before the profile dir
+// is created.
 mcpRoutes.get('/api/employees/:employeeId/channels/definitions', async ctx => {
-  try {
-    const { employeeId } = ctx.params
-    const profileName = employeeId.toLowerCase()
-    const configPath = join(getProfileDir(profileName), 'config.yaml')
-    if (!existsSync(configPath)) {
-      ctx.body = { channels: {} }
-      return
-    }
-    const raw = await readFile(configPath, 'utf-8')
-    const config = (YAML.load(raw) as Record<string, any>) || {}
-    const platforms = config.platforms || {}
-    const configuredChannels = Object.keys(platforms).filter(k => {
-      const p = platforms[k]
-      return p && (Object.keys(p).length > 0 || p.extra || p.enabled)
-    })
-
-    // Employee channel definitions - return all available channel definitions
-    // The channel tab shows all channels, and employee can enable/configure them
-    ctx.body = { channels: CHANNEL_DEFINITIONS }
-  } catch (err: any) {
-    ctx.status = 500
-    ctx.body = { error: err.message }
-  }
+  ctx.body = { channels: CHANNEL_DEFINITIONS }
 })
 
 // Employee channels - return per-employee channel config from employee.yaml
