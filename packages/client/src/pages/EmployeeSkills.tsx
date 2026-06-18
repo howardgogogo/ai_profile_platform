@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Save, Loader2, Plus, Check } from 'lucide-react'
+import { useToast } from '../components/ToastProvider'
 import { getEmployee, assignSkill, removeSkill, listSkills } from '../lib/api'
 
 interface Skill {
@@ -14,6 +15,7 @@ interface Skill {
 export default function EmployeeSkills() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [employeeName, setEmployeeName] = useState('')
   const [availableSkills, setAvailableSkills] = useState<Skill[]>([])
   const [loading, setLoading] = useState(true)
@@ -71,7 +73,7 @@ export default function EmployeeSkills() {
       navigate(`/admin/employees/${id}`)
     } catch (err) {
       console.error('Failed to save skills:', err)
-      alert('保存失败，请稍后重试')
+      showToast({ message: '保存失败，请稍后重试', type: 'error' })
     } finally {
       setSaving(false)
     }

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { listSessions, deleteSession, getSession, listEmployees, visibleSessionMessages } from '../lib/api'
 import type { Session, SessionDetail } from '../lib/api'
 import { Clock, Loader2, Trash2, Eye, X, RefreshCw, MessageSquare, User, Bot } from 'lucide-react'
+import ConfirmModal from '../components/ConfirmModal'
 
 export default function Sessions() {
   const [sessions, setSessions] = useState<Session[]>([])
@@ -9,6 +10,7 @@ export default function Sessions() {
   const [detail, setDetail] = useState<SessionDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [employeeMap, setEmployeeMap] = useState<Record<string, { avatar: string; emoji: string; name: string }>>({})
   const [employeesLoaded, setEmployeesLoaded] = useState(false)
 
@@ -38,13 +40,18 @@ export default function Sessions() {
 
   useEffect(() => { fetchSessionList() }, [])
 
-  const handleDelete = async (key: string) => {
-    if (!confirm('确定删除该会话？')) return
+  const handleDelete = (key: string) => {
+    setDeleteTarget(key)
+  }
+
+  const doDelete = async () => {
+    if (!deleteTarget) return
     try {
-      await deleteSession(key)
-      if (selectedKey === key) { setSelectedKey(null); setDetail(null) }
+      await deleteSession(deleteTarget)
+      if (selectedKey === deleteTarget) { setSelectedKey(null); setDetail(null) }
       fetchSessionList()
     } catch { /* ignore */ }
+    finally { setDeleteTarget(null) }
   }
 
   const handleView = async (key: string) => {

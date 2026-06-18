@@ -232,7 +232,7 @@ export default function UserHistory() {
                           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-bg-tertiary">
                             <MessageSquare size={12} className="text-text-tertiary" />
                           </div>
-                          <div className="flex-1 rounded-xl bg-bg-primary border border-border-subtle px-3 py-2 text-sm text-text-primary">
+                          <div className="flex-1 rounded-xl bg-bg-tertiary border border-border-subtle px-3 py-2 text-sm text-text-primary">
                             {conv.reply}
                           </div>
                         </div>

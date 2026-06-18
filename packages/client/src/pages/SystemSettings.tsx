@@ -28,6 +28,7 @@ import {
   type NetworkBlacklistRuleStatus,
   type NetworkBlacklistRuleType,
 } from '../lib/api'
+import ConfirmModal from '../components/ConfirmModal'
 
 interface GatewayConfig {
   gateway?: {
@@ -97,6 +98,8 @@ export default function SystemSettings() {
   }>({ name: '', content: '', description: '', status: 'enabled' })
   const [ruleFormErrors, setRuleFormErrors] = useState<{ name?: string; content?: string }>({})
   const [ruleSaveError, setRuleSaveError] = useState<string>('')
+  const [blacklistDeleteTarget, setBlacklistDeleteTarget] = useState<NetworkBlacklistRule | null>(null)
+  const [restartConfirmOpen, setRestartConfirmOpen] = useState(false)
   const empContainerRef = useRef<HTMLDivElement>(null)
   const logContainerRef = useRef<HTMLDivElement>(null)
   const levelContainerRef = useRef<HTMLDivElement>(null)
@@ -438,19 +441,29 @@ export default function SystemSettings() {
     }
   }
 
-  const removeBlacklistRule = async (rule: NetworkBlacklistRule) => {
-    if (!confirm(`确定删除规则「${rule.content}」？`)) return
+  const removeBlacklistRule = (rule: NetworkBlacklistRule) => {
+    setBlacklistDeleteTarget(rule)
+  }
+
+  const doDeleteBlacklistRule = async () => {
+    if (!blacklistDeleteTarget) return
+    const rule = blacklistDeleteTarget
     try {
       await deleteNetworkBlacklistRule(rule.id)
       setBlacklistRules(rules => rules.filter(item => item.id !== rule.id))
       flash('黑名单规则已删除')
     } catch (err: any) {
       setError(err?.message || '删除黑名单规则失败')
+    } finally {
+      setBlacklistDeleteTarget(null)
     }
   }
 
-  const handleRestart = async () => {
-    if (!confirm('确定要重启网关？重启期间服务将短暂不可用。')) return
+  const handleRestart = () => {
+    setRestartConfirmOpen(true)
+  }
+
+  const doRestart = async () => {
     setRestarting(true)
     setError('')
     setConfigError('')
@@ -467,6 +480,7 @@ export default function SystemSettings() {
       }
     } finally {
       setRestarting(false)
+      setRestartConfirmOpen(false)
     }
   }
 

@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Upload, FileText, Trash2, Loader2 } from 'lucide-react'
 import { getEmployee, fetchJSON } from '../lib/api'
+import { useToast } from '../components/ToastProvider'
+import ConfirmModal from '../components/ConfirmModal'
 
 interface KnowledgeFile {
   id: string
@@ -14,10 +16,12 @@ interface KnowledgeFile {
 export default function EmployeeKnowledge() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [employeeName, setEmployeeName] = useState('')
   const [files, setFiles] = useState<KnowledgeFile[]>([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
 
   useEffect(() => {
     if (!id) return
@@ -55,28 +59,33 @@ export default function EmployeeKnowledge() {
       setFiles(knowledgeData.files || [])
     } catch (err) {
       console.error('Failed to upload file:', err)
-      alert('上传失败，请稍后重试')
+      showToast({ message: '上传失败，请稍后重试', type: 'error' })
     } finally {
       setUploading(false)
       e.target.value = ''
     }
   }
 
-  const handleDelete = async (fileId: string) => {
+  const handleDelete = (fileId: string) => {
     if (!id) return
-    if (!confirm('确定要删除这个文件吗？')) return
+    setDeleteTarget(fileId)
+  }
 
+  const doDelete = async () => {
+    if (!id || !deleteTarget) return
     try {
       await fetchJSON(
-        `/api/employees/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(fileId)}`,
+        `/api/employees/${encodeURIComponent(id)}/knowledge/${encodeURIComponent(deleteTarget)}`,
         {
           method: 'DELETE',
         }
       )
-      setFiles(prev => prev.filter(f => f.id !== fileId))
+      setFiles(prev => prev.filter(f => f.id !== deleteTarget))
     } catch (err) {
       console.error('Failed to delete file:', err)
-      alert('删除失败，请稍后重试')
+      showToast({ message: '删除失败，请稍后重试', type: 'error' })
+    } finally {
+      setDeleteTarget(null)
     }
   }
 
@@ -187,6 +196,15 @@ export default function EmployeeKnowledge() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title="确认删除"
+        message="确定要删除这个文件吗？"
+        variant="danger"
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

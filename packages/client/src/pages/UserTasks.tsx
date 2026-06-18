@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Clock, Play, Pause, Trash2, Plus, Loader2, Calendar, CheckCircle, AlertCircle } from 'lucide-react'
 import { fetchJSON } from '../lib/api'
+import { useToast } from '../components/ToastProvider'
+import ConfirmModal from '../components/ConfirmModal'
 
 interface CronJob {
   id: string
@@ -19,9 +21,11 @@ interface CronJob {
 
 export default function UserTasks() {
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [tasks, setTasks] = useState<CronJob[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | 'active' | 'paused'>('all')
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
 
   const fetchTasks = async () => {
     try {
@@ -47,7 +51,7 @@ export default function UserTasks() {
       fetchTasks()
     } catch (err) {
       console.error('Failed to toggle task:', err)
-      alert('操作失败，请稍后重试')
+      showToast({ message: '操作失败，请稍后重试', type: 'error' })
     }
   }
 
@@ -56,24 +60,30 @@ export default function UserTasks() {
       await fetchJSON(`/api/openclaw/cron/jobs/${encodeURIComponent(jobId)}/run`, {
         method: 'POST',
       })
-      alert('任务已触发执行')
+      showToast({ message: '任务已触发执行', type: 'success' })
       fetchTasks()
     } catch (err) {
       console.error('Failed to run task:', err)
-      alert('执行失败，请稍后重试')
+      showToast({ message: '执行失败，请稍后重试', type: 'error' })
     }
   }
 
-  const handleDelete = async (jobId: string) => {
-    if (!confirm('确定要删除这个定时任务吗？')) return
+  const handleDelete = (jobId: string) => {
+    setDeleteTarget(jobId)
+  }
+
+  const doDelete = async () => {
+    if (!deleteTarget) return
     try {
-      await fetchJSON(`/api/openclaw/cron/jobs/${encodeURIComponent(jobId)}`, {
+      await fetchJSON(`/api/openclaw/cron/jobs/${encodeURIComponent(deleteTarget)}`, {
         method: 'DELETE',
       })
       fetchTasks()
     } catch (err) {
       console.error('Failed to delete task:', err)
-      alert('删除失败，请稍后重试')
+      showToast({ message: '删除失败，请稍后重试', type: 'error' })
+    } finally {
+      setDeleteTarget(null)
     }
   }
 
@@ -248,6 +258,15 @@ export default function UserTasks() {
           ))
         )}
       </div>
+
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title="确认删除"
+        message="确定要删除这个定时任务吗？"
+        variant="danger"
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

@@ -16,6 +16,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { fetchJSON } from "../lib/api";
+import ConfirmModal from "../components/ConfirmModal";
 
 interface NodeInfo {
   nodeId: string;
@@ -107,6 +108,7 @@ export default function Nodes() {
     unknown
   > | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ nodeId: string; name?: string } | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -156,8 +158,13 @@ export default function Nodes() {
     }
   };
 
-  const handleDelete = async (nodeId: string, name?: string) => {
-    if (!confirm(`确定要移除节点 "${name || nodeId}" 吗？`)) return;
+  const handleDelete = (nodeId: string, name?: string) => {
+    setDeleteTarget({ nodeId, name })
+  };
+
+  const doDelete = async () => {
+    if (!deleteTarget) return;
+    const { nodeId, name } = deleteTarget;
     try {
       await fetchJSON(`/api/openclaw/nodes/${encodeURIComponent(nodeId)}`, {
         method: "DELETE",
@@ -166,6 +173,8 @@ export default function Nodes() {
       loadData();
     } catch (err: any) {
       setError(err?.message || "删除失败");
+    } finally {
+      setDeleteTarget(null);
     }
   };
 
@@ -577,6 +586,15 @@ openclaw node run --host 127.0.0.1 --port 18790`}
           </div>
         </section>
       </div>
+
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title="确认删除"
+        message={`确定要移除节点 "${deleteTarget?.name || deleteTarget?.nodeId}" 吗？`}
+        variant="danger"
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

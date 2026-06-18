@@ -21,6 +21,7 @@ import {
   createDirectory,
 } from '../lib/api'
 import type { FileEntry, BrowseResult } from '../lib/api'
+import ConfirmModal from '../components/ConfirmModal'
 
 /** Resolve the knowledge base root path for an employee */
 function knowledgeRoot(employeeId: string): string {
@@ -43,6 +44,7 @@ export default function KnowledgeBase() {
   // Upload / delete / new folder
   const [uploading, setUploading] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null)
   const [showNewFolder, setShowNewFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -131,9 +133,14 @@ export default function KnowledgeBase() {
     }
   }
 
-  const handleDelete = async (entry: FileEntry) => {
+  const handleDelete = (entry: FileEntry) => {
+    setDeleteTarget(entry)
+  }
+
+  const doDelete = async () => {
+    if (!deleteTarget) return
+    const entry = deleteTarget
     const label = entry.type === 'directory' ? '文件夹' : '文件'
-    if (!confirm(`确定删除${label} "${entry.name}"？`)) return
     setDeleting(entry.path)
     setError('')
     try {
@@ -143,6 +150,7 @@ export default function KnowledgeBase() {
       setError(err?.message || '删除失败')
     } finally {
       setDeleting(null)
+      setDeleteTarget(null)
     }
   }
 
@@ -462,6 +470,15 @@ export default function KnowledgeBase() {
           )}
         </>
       )}
+
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title="确认删除"
+        message={`确定删除${deleteTarget?.type === 'directory' ? '文件夹' : '文件'} "${deleteTarget?.name}"？`}
+        variant="danger"
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

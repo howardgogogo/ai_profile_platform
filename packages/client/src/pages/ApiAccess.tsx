@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { generateApiToken } from '../lib/api'
 import { Key, Copy, Check, RefreshCw } from 'lucide-react'
+import { useToast } from '../components/ToastProvider'
 
 const AGENT_EXAMPLE = `import json
 import time
@@ -128,6 +129,7 @@ export default function ApiAccess() {
   const [token, setToken] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
+  const { showToast } = useToast()
 
   async function handleGenerate() {
     setLoading(true)
@@ -135,7 +137,7 @@ export default function ApiAccess() {
       const res = await generateApiToken()
       setToken(res.api_token)
     } catch (e: unknown) {
-      alert('生成失败：' + (e instanceof Error ? e.message : String(e)))
+      showToast({ message: '生成失败：' + (e instanceof Error ? e.message : String(e)), type: 'error' })
     } finally {
       setLoading(false)
     }
