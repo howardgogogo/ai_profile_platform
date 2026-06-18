@@ -26,7 +26,7 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
           {copied ? <><Check size={11} /> 已复制</> : <><Copy size={11} /> 复制</>}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 text-xs leading-relaxed">
+      <pre className="overflow-x-auto p-3 text-xs leading-relaxed text-gray-200">
         <code className={className}>{code}</code>
       </pre>
     </div>
@@ -90,10 +90,18 @@ const MarkdownContent = React.memo(function MarkdownContent({ content, className
           thead({ children }) { return <thead className="bg-dark-bg/50">{children}</thead> },
           th({ children }) { return <th className="px-3 py-1.5 text-left font-medium text-dark-text-secondary border-b border-dark-border">{children}</th> },
           td({ children }) { return <td className="px-3 py-1.5 border-b border-dark-border/50">{children}</td> },
-          // Links
+          // Links — convert local file paths to download API URLs
           a({ href, children }) {
+            let resolved = href
+            if (href && href.startsWith('/') && !href.startsWith('/api/') && !href.startsWith('/socket.io')) {
+              // Check if it looks like a file path (has extension or is under known dirs)
+              const looksLikeFile = /\.\w{1,10}$/.test(href) || /^\/(tmp|root|home|etc|var|usr)\//.test(href)
+              if (looksLikeFile) {
+                resolved = `/api/employee/download?path=${encodeURIComponent(href)}`
+              }
+            }
             return (
-              <a href={href} target="_blank" rel="noreferrer" className="text-accent-blue hover:underline">
+              <a href={resolved} target="_blank" rel="noreferrer" className="text-accent-blue hover:underline">
                 {children}
               </a>
             )

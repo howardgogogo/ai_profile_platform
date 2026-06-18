@@ -10,6 +10,7 @@ import {
   Bot,
   Zap,
   Cpu,
+  Server,
   Settings,
   User,
   KeyRound,
@@ -48,7 +49,7 @@ const navSections: NavSection[] = [
     items: [
       { to: '/employees', icon: Bot, label: '员工设置', adminOnly: true },
       { to: '/skills', icon: Zap, label: '技能管理', adminOnly: true },
-      { to: '/mcp', icon: Cpu, label: 'MCP 服务', adminOnly: true },
+      { to: '/mcp', icon: Server, label: 'MCP 服务', adminOnly: true },
       { to: '/models', icon: Cpu, label: '模型配置', adminOnly: true },
       { to: '/settings', icon: Settings, label: '系统设置', adminOnly: true },
     ],
