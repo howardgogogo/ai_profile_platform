@@ -19,6 +19,7 @@ import {
   Pencil,
   Clock,
   Search,
+  Brain,
 } from 'lucide-react'
 import MarkdownContent from '../components/MarkdownContent'
 import { useNotifications } from '../components/NotificationProvider'
@@ -235,6 +236,23 @@ function formatToolInput(input: unknown): string {
   return String(input)
 }
 
+/**
+ * 从 message.delta 累积的原始流式文本中提取 <thinking>/<think>/<reasoning> 块内的
+ * 内容。某些上游模型不发独立的 reasoning.delta 事件，而是把推理内嵌在 message.delta
+ * 的 text 里，用 `<thinking>...</thinking>` 包起来。这里把这些块拼起来给思考气泡，
+ * 剩下的可见内容由 visibleAssistantContent(streaming) 走剥离逻辑。
+ */
+function extractStreamingThinking(raw: string): string {
+  if (!raw) return ''
+  const out: string[] = []
+  const pattern = /<\s*(think|thinking|reasoning)\b[^>]*>([\s\S]*?)(?:<\s*\/\s*\1\s*>|$)/gi
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(raw)) !== null) {
+    out.push(match[2])
+  }
+  return out.join('').trim()
+}
+
 async function copyToClipboard(text: string): Promise<boolean> {
   // Prefer the async Clipboard API, but fall back to execCommand for
   // insecure contexts (http://, non-localhost) where navigator.clipboard
@@ -310,16 +328,69 @@ export default function Chat() {
   const [transientToolName, setTransientToolName] = useState('')
   const [transientToolInput, setTransientToolInput] = useState<unknown>(null)
   const [workingSessions, setWorkingSessions] = useState<Set<string>>(new Set())
+  const [streamingText, setStreamingTextState] = useState('')
   const rawStreamTextRef = useRef('')
   const targetTextRef = useRef('')
   const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const setStreamingText = useCallback((text: string) => {
+    setStreamingTextState(text)
     rawStreamTextRef.current = ''
     targetTextRef.current = ''
     if (typewriterTimerRef.current) {
       clearInterval(typewriterTimerRef.current)
       typewriterTimerRef.current = null
+    }
+  }, [])
+
+  // Thinking / reasoning state
+  const [thinkingContent, setThinkingContent] = useState('')
+  const thinkingContentRef = useRef('')
+  const [thinkingCollapsed, setThinkingCollapsed] = useState(true)
+  const [expandedThinkingMsgIdx, setExpandedThinkingMsgIdx] = useState<number | null>(null)
+  // 打字机显示游标：displayedThinking 始终落后于 thinkingContent，按固定节奏追赶，
+  // 让思考气泡呈现稳定的逐字效果。节奏由前端控制，不受网络/服务端定时器抖动影响。
+  const [displayedThinking, setDisplayedThinking] = useState('')
+  const displayedThinkingRef = useRef('')
+  const thinkingTyperRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const clearThinking = useCallback(() => {
+    setThinkingContent('')
+    thinkingContentRef.current = ''
+    setDisplayedThinking('')
+    displayedThinkingRef.current = ''
+    setThinkingCollapsed(false)
+    if (thinkingTyperRef.current) {
+      clearInterval(thinkingTyperRef.current)
+      thinkingTyperRef.current = null
+    }
+  }, [])
+
+  // 启动打字机：每 TICK_MS 推进 1 字；积压超过 LAG_THRESHOLD 时按比例加速追赶，
+  // 避免超长思考要等很久。游标追上后保持定时器空转，等后续 delta 继续追加。
+  const startThinkingTyper = useCallback(() => {
+    if (thinkingTyperRef.current) return
+    thinkingTyperRef.current = setInterval(() => {
+      const full = thinkingContentRef.current
+      const cur = displayedThinkingRef.current
+      if (cur.length >= full.length) return
+      const lag = full.length - cur.length
+      const step = lag > 180 ? Math.ceil(lag / 12) : 1
+      const next = full.slice(0, cur.length + step)
+      displayedThinkingRef.current = next
+      setDisplayedThinking(next)
+    }, 18)
+  }, [])
+
+  // 一次性补齐剩余文本并停止定时器：reasoning.done / 最终回答开始 / 结束时调用
+  const flushThinkingTyper = useCallback(() => {
+    if (thinkingTyperRef.current) {
+      clearInterval(thinkingTyperRef.current)
+      thinkingTyperRef.current = null
+    }
+    const full = thinkingContentRef.current
+    if (displayedThinkingRef.current !== full) {
+      displayedThinkingRef.current = full
+      setDisplayedThinking(full)
     }
   }, [])
 
@@ -675,6 +746,7 @@ export default function Chat() {
 
   const loadSession = async (key: string) => {
     // Clear all streaming state when switching sessions to prevent stale thinking bubble
+    clearThinking()
     setStreamingText('')
     setTransientToolName('')
     setSending(false)
@@ -840,6 +912,21 @@ export default function Chat() {
     const socket = getChatSocket()
     if (!socket) return
     socket.emit('abort', { session_id: sessionKey })
+    // Immediately unlock the UI — don't wait for server's upstream stop +
+    // syncFromHermes round-trip (which can take 5–15s). The server keeps
+    // running the cleanup in the background and will emit `abort.completed`
+    // once messages are synced; that handler refreshes the message list.
+    if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+    setStreamingText('')
+    clearThinking()
+    setTransientToolName('')
+    setSending(false)
+    sseCompletedRef.current = true
+    setWorkingSessions(prev => {
+      const next = new Set(prev)
+      next.delete(sessionKey)
+      return next
+    })
   }
 
   const handleSend = async () => {
@@ -848,6 +935,7 @@ export default function Chat() {
 
     setSending(true)
     setError('')
+    sseCompletedRef.current = false
 
     try {
       const agentId = getEmployeeIdForSession(activeSessionKey || activeSessionKeyRef.current!, sessions)
@@ -944,6 +1032,7 @@ export default function Chat() {
     const handleRunStarted = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id === currentKey || !currentKey) {
+        clearThinking()
         setStreamingText('')
         setTransientToolName('')
         setTransientToolInput(null)
@@ -951,6 +1040,43 @@ export default function Chat() {
       }
       // Track all working sessions regardless of current view
       setWorkingSessions(prev => new Set(prev).add(data.session_id))
+    }
+
+    const handleThinkingDelta = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      if (sseCompletedRef.current) return
+      const text = data.delta || data.text || ''
+      if (text) {
+        thinkingContentRef.current += text
+        setThinkingContent(thinkingContentRef.current)
+        setThinkingCollapsed(false) // expand during active thinking
+        startThinkingTyper()
+      }
+    }
+
+    // reasoning.available（整段思考，非流式增量）——兜底直填。
+    // 正常情况下网关已将其转成逐字 reasoning.delta，此 handler 仅作兜底。
+    const handleReasoningAvailable = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      if (sseCompletedRef.current) return
+      const text = data.text || data.delta || ''
+      if (!text) return
+      thinkingContentRef.current = text
+      setThinkingContent(text)
+      setThinkingCollapsed(false)
+      startThinkingTyper()
+    }
+
+    // 网关逐字推完 reasoning.delta 后发送，触发思考气泡折叠
+    const handleReasoningDone = (data: any) => {
+      const currentKey = activeSessionKey || activeSessionKeyRef.current
+      if (data.session_id !== currentKey) return
+      if (thinkingContentRef.current) {
+        flushThinkingTyper() // 补齐剩余文本再折叠
+        setThinkingCollapsed(true)
+      }
     }
 
     const handleMessageDelta = (data: any) => {
@@ -962,6 +1088,27 @@ export default function Chat() {
         const nextText = (rawStreamTextRef.current || '') + delta
         const visibleText = visibleAssistantContent(nextText, { streaming: true })
         rawStreamTextRef.current = nextText
+
+        // 上游可能把 reasoning 内嵌在 message.delta 里（<thinking>...</thinking>），
+        // 提取出来喂给思考气泡。同时仍由 visibleAssistantContent 剥离最终展示文本。
+        const inlineThinking = extractStreamingThinking(nextText)
+        if (inlineThinking) {
+          thinkingContentRef.current = inlineThinking
+          setThinkingContent(inlineThinking)
+          // 思考过程中：思考气泡展开；最终回答开始（visibleText 非空）才折叠
+          if (visibleText) {
+            flushThinkingTyper()
+            setThinkingCollapsed(true)
+          } else {
+            setThinkingCollapsed(false)
+            startThinkingTyper()
+          }
+        } else if (thinkingContentRef.current && visibleText) {
+          // 单独的 reasoning.delta 事件累积过 thinking，现在最终回答开始，折叠
+          flushThinkingTyper()
+          setThinkingCollapsed(true)
+        }
+
         setTransientToolName('')
         setTransientToolInput(null)
         setStreamingText(visibleText)
@@ -983,11 +1130,13 @@ export default function Chat() {
       loadSessionMessages(currentKey).then((messages) => {
         setMessages(messages)
         setStreamingText('')
+        clearThinking()
         setTransientToolName('')
         setSending(false)
         sseCompletedRef.current = true
       }).catch(() => {
         setStreamingText('')
+        clearThinking()
         setTransientToolName('')
         setSending(false)
         sseCompletedRef.current = true
@@ -1006,6 +1155,7 @@ export default function Chat() {
 
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
       setStreamingText('')
+      clearThinking()
       setTransientToolName('')
       setSending(false)
       sseCompletedRef.current = true
@@ -1016,6 +1166,10 @@ export default function Chat() {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
       setStreamingText('')
+      // Collapse thinking bubble — tool call is starting
+      if (thinkingContentRef.current) {
+        setThinkingCollapsed(true)
+      }
       const toolName = data.tool || data.name || '调用工具'
       const toolInput = data.input ?? data.arguments ?? data.args ?? null
       setTransientToolName(toolName)
@@ -1050,6 +1204,7 @@ export default function Chat() {
 
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
       setStreamingText('')
+      clearThinking()
       setTransientToolName('')
       setSending(false)
       sseCompletedRef.current = true
@@ -1060,6 +1215,10 @@ export default function Chat() {
     socket.on('resumed', handleResumed)
     socket.on('run.started', handleRunStarted)
     socket.on('message.delta', handleMessageDelta)
+    socket.on('reasoning.delta', handleThinkingDelta)
+    socket.on('thinking.delta', handleThinkingDelta)
+    socket.on('reasoning.available', handleReasoningAvailable)
+    socket.on('reasoning.done', handleReasoningDone)
     socket.on('tool.started', handleToolStarted)
     socket.on('tool.completed', handleToolCompleted)
     socket.on('run.completed', handleRunCompleted)
@@ -1071,9 +1230,14 @@ export default function Chat() {
     return () => {
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
       if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current)
+      if (thinkingTyperRef.current) clearInterval(thinkingTyperRef.current)
       socket.off('resumed', handleResumed)
       socket.off('run.started', handleRunStarted)
       socket.off('message.delta', handleMessageDelta)
+      socket.off('reasoning.delta', handleThinkingDelta)
+      socket.off('thinking.delta', handleThinkingDelta)
+      socket.off('reasoning.available', handleReasoningAvailable)
+      socket.off('reasoning.done', handleReasoningDone)
       socket.off('tool.started', handleToolStarted)
       socket.off('tool.completed', handleToolCompleted)
       socket.off('run.completed', handleRunCompleted)
@@ -1626,7 +1790,29 @@ export default function Chat() {
                           </div>
                         )
                       )}
-                      <div className="flex flex-col items-start max-w-[88%] sm:max-w-[75%]">
+                      <div className="flex flex-col items-start max-w-[88%] sm:max-w-[75%] gap-2">
+                        {msg.role === 'assistant' && msg.reasoning && (
+                          <div className="rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden w-full">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedThinkingMsgIdx(prev => prev === i ? null : i)}
+                              className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-text-secondary hover:bg-bg-secondary/40 transition-colors"
+                            >
+                              {expandedThinkingMsgIdx === i ? (
+                                <ChevronDown size={12} className="shrink-0" />
+                              ) : (
+                                <ChevronRight size={12} className="shrink-0" />
+                              )}
+                              <Brain size={12} className="shrink-0 text-primary" />
+                              <span className="font-medium">思考过程</span>
+                            </button>
+                            {expandedThinkingMsgIdx === i && (
+                              <div className="px-4 pb-3 pt-1 text-sm text-text-primary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-relaxed">
+                                {msg.reasoning}
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div
                           className={`rounded-2xl px-4 py-3 w-full ${
                             msg.role === 'user'
@@ -1718,24 +1904,59 @@ export default function Chat() {
                           </div>
                         )
                       })()}
-                      <div className="rounded-2xl px-4 py-3 bg-bg-tertiary border border-border-subtle max-w-[88%] sm:max-w-[75%]">
-                        {transientToolName ? (
-                          <div className="text-sm text-text-tertiary break-all">
-                            <div className="flex items-center gap-2">
-                              <Loader2 size={14} className="animate-spin shrink-0" />
-                              <span>正在调用 {transientToolName}</span>
-                            </div>
-                            {transientToolInput != null && (
-                              <div className="mt-2 text-xs text-text-tertiary/70 bg-bg-secondary/50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
-                                {formatToolInput(transientToolInput)}
+                      <div className="flex flex-col gap-2 w-full max-w-[95%] sm:max-w-[88%]">
+                        {(thinkingContent || (!transientToolName && !streamingText)) && (
+                          <div className="self-start rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden w-64 max-w-full">
+                            <button
+                              type="button"
+                              onClick={() => thinkingContent && setThinkingCollapsed(prev => !prev)}
+                              className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-text-secondary hover:bg-bg-secondary/40 transition-colors"
+                            >
+                              {thinkingCollapsed ? (
+                                <ChevronRight size={12} className="shrink-0" />
+                              ) : (
+                                <ChevronDown size={12} className="shrink-0" />
+                              )}
+                              <Brain size={12} className="shrink-0 text-primary" />
+                              <span className="font-medium whitespace-nowrap">
+                                {thinkingContent && (streamingText || sseCompletedRef.current) ? '思考过程' : '思考中...'}
+                              </span>
+                              {!streamingText && !sseCompletedRef.current && (
+                                <Loader2 size={10} className="animate-spin shrink-0" />
+                              )}
+                            </button>
+                            {!thinkingCollapsed && thinkingContent && (
+                              <div className="px-4 pb-3 pt-1 text-sm text-text-primary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-relaxed max-w-[85vw] sm:max-w-prose">
+                                {displayedThinking}
                               </div>
                             )}
                           </div>
-                        ) : (
-                          <div className="flex items-center gap-2 text-sm text-text-tertiary">
-                            <Loader2 size={14} className="animate-spin" />
-                            思考中...
-                          </div>
+                        )}
+                        {(transientToolName || streamingText) && (
+                        <div className="rounded-2xl px-4 py-3 bg-bg-tertiary border border-border-subtle">
+                          {transientToolName ? (
+                            <div className="text-sm text-text-tertiary break-all">
+                              <div className="flex items-center gap-2">
+                                <Loader2 size={14} className="animate-spin shrink-0" />
+                                <span>正在调用 {transientToolName}</span>
+                              </div>
+                              {streamingText && (
+                                <div className="mt-2 text-xs text-text-secondary whitespace-pre-wrap break-all">
+                                  {streamingText}
+                                </div>
+                              )}
+                              {transientToolInput != null && (
+                                <div className="mt-2 text-xs text-text-tertiary/70 bg-bg-secondary/50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+                                  {formatToolInput(transientToolInput)}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-sm text-text-secondary whitespace-pre-wrap break-all">
+                              {streamingText}
+                            </div>
+                          )}
+                        </div>
                         )}
                       </div>
                     </div>

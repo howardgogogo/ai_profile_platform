@@ -258,6 +258,7 @@ export class ChatRunSocket {
       instructions?: string
       queue_id?: string
     }) => {
+      logger.info('[chat-run-socket] received run event, session_id=%s, profile=%s', data.session_id, profile)
       if (data.session_id) {
         const state = this.getOrCreateSession(data.session_id)
         if (state.isWorking) {
@@ -1007,6 +1008,8 @@ export class ChatRunSocket {
           // Debug: log all events from upstream
           if (parsed.event?.includes('reasoning') || parsed.event?.includes('thinking')) {
             logger.info('[chat-run-socket] upstream event: %s, data: %j', parsed.event, parsed)
+          } else if (parsed.event === 'message.delta') {
+            logger.info('[chat-run-socket] upstream event: message.delta, data: %j', parsed)
           } else {
             logger.info('[chat-run-socket] upstream event: %s', parsed.event)
           }
@@ -1239,6 +1242,38 @@ export class ChatRunSocket {
 
           // Usage will be calculated after syncFromHermes completes (in markCompleted)
 
+          // 将 reasoning.available（整段思考）转成逐字流式的 reasoning.delta，
+          // 让前端思考气泡呈现打字机效果。任何模型只要上游发了 reasoning.available
+          // 都能受益。不去重——即使与最终回答相同也展示（由用户选择）。
+          if (parsed.event === 'reasoning.available' && session_id) {
+            const reasoningText = parsed.text || parsed.delta || ''
+            if (reasoningText) {
+              // 累积进 state.messages 的 reasoning 字段（持久化用）
+              const st = this.sessionMap.get(session_id)
+              if (st) {
+                const last = [...st.messages].reverse().find(m => m.hermesSessionId === hermesSessionId && m.role === 'assistant')
+                if (last) {
+                  last.reasoning = (last.reasoning || '') + reasoningText
+                } else {
+                  st.messages.push({
+                    id: st.messages.length + 1,
+                    session_id,
+                    role: 'assistant',
+                    hermesSessionId,
+                    content: '',
+                    reasoning: reasoningText,
+                    timestamp: Math.floor(Date.now() / 1000),
+                  })
+                }
+              }
+              // 整段思考直接作为单条 reasoning.delta 转发，打字机节奏由前端控制
+              // （前端 displayedThinking 游标按固定节奏追赶，流式 delta 与整段 available 统一）。
+              emit('reasoning.delta', { event: 'reasoning.delta', run_id: parsed.run_id, delta: reasoningText })
+              emit('reasoning.done', { event: 'reasoning.done', run_id: parsed.run_id })
+            }
+            return // 不再透传 reasoning.available 原事件
+          }
+
           emit(parsed.event || 'message', parsed)
         } catch { /* not JSON, skip */ }
       }
@@ -1329,10 +1364,7 @@ export class ChatRunSocket {
         signal: AbortSignal.timeout(10_000),
       })
       logger.info('[chat-run-socket] called upstream stop for run %s (session: %s)', runId, sessionId)
-      logger.info({ sessionId, runId, graceMs: 5000 }, '[chat-run-socket][abort] upstream stop accepted, waiting for graceful exit')
-
-      // Wait for upstream to process the stop request
-      await new Promise(resolve => setTimeout(resolve, 5000))
+      logger.info({ sessionId, runId }, '[chat-run-socket][abort] upstream stop accepted, closing local stream')
     } catch (err: any) {
       logger.warn(err, '[chat-run-socket] failed to call upstream stop for run %s (session: %s)', runId, sessionId)
       logger.warn({ sessionId, runId, error: err?.message }, '[chat-run-socket][abort] upstream stop failed, continuing local completion')
@@ -1778,7 +1810,11 @@ export class ChatRunSocket {
   private emitToSession(socket: Socket, sessionId: string, event: string, payload: any) {
     const tagged = { ...payload, session_id: sessionId }
     this.nsp.to(`session:${sessionId}`).emit(event, tagged)
-    if (!this.nsp.adapter.rooms.get(`session:${sessionId}`)?.size && socket.connected) {
+    // `this.nsp` is the Socket.IO Server, whose `.adapter` is undefined — only
+    // namespaces carry an adapter. Read room membership from the default `/`
+    // namespace (which is what `nsp.to(...)` implicitly broadcasts on).
+    const roomSize = this.nsp?.sockets?.adapter?.rooms?.get(`session:${sessionId}`)?.size ?? 0
+    if (!roomSize && socket.connected) {
       socket.emit(event, tagged)
     }
   }
