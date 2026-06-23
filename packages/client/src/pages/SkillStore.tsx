@@ -41,7 +41,10 @@ export default function SkillStore() {
 
   const handleToggle = async (skill: Skill) => {
     if (toggling) return
-    const newEnabled = skill.disabled !== false // if disabled or undefined, enable it
+    // Backend list transform emits `disabled: true` for disabled skills and
+    // `disabled: undefined` for enabled ones (never `false`). So "currently
+    // disabled" is `disabled === true`; the toggle target is its inverse.
+    const newEnabled = skill.disabled === true
     setToggling(skill.name)
     try {
       await toggleSkill(skill.name, newEnabled)

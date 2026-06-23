@@ -304,25 +304,22 @@ export default function EmployeeForm() {
         }
         setFormData(form_data)
 
-        // Map skills with enabled status (both enabled and disabled from employee.yaml)
-        // empData.skills_preferences.enabled contains enabled skill names
-        // empData.skills_preferences.disabled contains disabled skill names
-        const empEnabledSkillNames = new Set(empData.skills_preferences?.enabled || [])
-        // Skills not in enabled or disabled lists are "not globally disabled and not assigned" → show but don't select
-        const empDisabledSkillNames = new Set(empData.skills_preferences?.disabled || [])
-        // Keep skills that are: 1) not globally disabled, OR 2) already assigned to this employee
+        // Map skills: the backend already returns `disabled: true` for skills
+        // listed in the profile's config.yaml `skills.disabled`.  All other
+        // skills are enabled (checked) by default.
         const mappedSkills = (skillsData || [])
-          .filter((s: any) => s.disabled !== true || empDisabledSkillNames.has(s.name) || empEnabledSkillNames.has(s.name))
           .map((s: any) => ({
             id: s.name,
             name: s.name,
             description: s.description || '',
             icon: 'wrench',
-            enabled: empEnabledSkillNames.has(s.name),
+            enabled: s.disabled !== true,
           }))
           console.log('mappedSkills==>', mappedSkills)
         setSkills(mappedSkills)
-        setSelectedSkills(empEnabledSkillNames)
+        setSelectedSkills(new Set(
+          mappedSkills.filter(s => s.enabled).map(s => s.name)
+        ))
 
         // Load all MCP servers for edit mode
         const allMcpData = await listMCPServers().catch(() => ({ servers: [] }))
@@ -718,20 +715,19 @@ export default function EmployeeForm() {
             listAvailableSkills(id).catch(() => []),
           ])
 
-          const empEnabledSkillNames = new Set(empData.skills_preferences?.enabled || [])
-          const empDisabledSkillNames = new Set(empData.skills_preferences?.disabled || [])
           const mappedSkills = (skillsData || [])
-            .filter((s: any) => s.disabled !== true || empDisabledSkillNames.has(s.name) || empEnabledSkillNames.has(s.name))
             .map((s: any) => ({
               id: s.name,
               name: s.name,
               description: s.description || '',
               icon: 'wrench',
-              enabled: empEnabledSkillNames.has(s.name),
+              enabled: s.disabled !== true,
             }))
             console.log('mappedSkills222==>', mappedSkills)
           setSkills(mappedSkills)
-          setSelectedSkills(empEnabledSkillNames)
+          setSelectedSkills(new Set(
+            mappedSkills.filter(s => s.enabled).map(s => s.name)
+          ))
         }
       } else {
         // Create new employee

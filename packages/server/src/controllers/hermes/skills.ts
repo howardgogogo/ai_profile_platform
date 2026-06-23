@@ -320,64 +320,99 @@ export async function list(ctx: any) {
 
 /**
  * List available skills for a specific employee (profile).
- * Filters by that employee's profile config.yaml skills.disabled list.
+ *
+ * Reads the profile's config.yaml to determine:
+ * 1. `skills.external_dirs` — directories that contain a `skills/` subdirectory
+ *    with skill definitions.  Falls back to `~/.hermes/` (i.e. `~/.hermes/skills/`)
+ *    when the list is empty.
+ * 2. `skills.disabled` — skill names that should be unchecked by default.
+ *    All other skills are checked.
  */
 export async function listAvailable(ctx: any) {
   const { employeeId } = ctx.params
   const profileName = employeeId.toLowerCase()
 
-  // Read that employee's profile config.yaml to get profile-specific disabled list
+  // Read the employee's profile config.yaml
   let profileDisabledList: string[] = []
+  let externalDirs: string[] = []
   try {
     const configPath = join(getProfileDir(profileName), 'config.yaml')
     const raw = await safeReadFile(configPath)
     if (raw) {
       const config = YAML.load(raw) as Record<string, any>
       profileDisabledList = config?.skills?.disabled || []
+      externalDirs = config?.skills?.external_dirs || []
     }
   } catch { /* ignore */ }
 
-  const globalSkillsDir = join(getHermesDir(), 'skills')
-  const profileSkillsDir = join(getProfileDir(profileName), 'skills')
-  try {
-    // Also read the global active profile's disabled list (for reference only, already handled by scanSkillsDir)
-    const globalConfig = await readConfigYaml()
-    const globalDisabledList: string[] = globalConfig.skills?.disabled || []
-    // Combine both: a skill is disabled if it appears in EITHER list
-    const allDisabled = [...new Set([...globalDisabledList, ...profileDisabledList])]
+  // Fall back to the global ~/.hermes directory when external_dirs is empty
+  if (externalDirs.length === 0) {
+    externalDirs = [getHermesDir()]
+  }
 
-    // Read provenance sources from global directory
+  // Skills listed in the **global** ~/.hermes/config.yaml's `skills.disabled`
+  // are filtered out entirely below — they should never appear under any role.
+  let globalDisabledList: string[] = []
+  try {
+    const globalConfig = await readConfigYaml()
+    globalDisabledList = (globalConfig as any)?.skills?.disabled || []
+  } catch { /* ignore */ }
+
+  const globalSkillsDir = join(getHermesDir(), 'skills')
+  try {
+    // Read provenance sources from the global skills directory
     const bundledManifest = readBundledManifest(await safeReadFile(join(globalSkillsDir, '.bundled_manifest')))
     const hubNames = readHubInstalledNames(await safeReadFile(join(globalSkillsDir, '.hub', 'lock.json')))
     const usageStats = readUsageStats(await safeReadFile(join(globalSkillsDir, '.usage.json')))
 
-    // Scan both global and employee profile skill directories
-    const [globalCategories, profileCategories] = await Promise.all([
-      scanSkillsDir(globalSkillsDir, bundledManifest, hubNames, allDisabled, usageStats),
-      scanSkillsDir(profileSkillsDir, bundledManifest, hubNames, allDisabled, usageStats),
-    ])
+    // Skills in the global disabled list are hidden entirely (not just unchecked)
+    const globalVisibleFilter = new Set(globalDisabledList)
 
-    // Merge: global takes priority, profile adds missing skills
+    // Scan skills from each external_dir's skills/ subdirectory
     const categoryMap = new Map<string, any>()
-    for (const cat of globalCategories) {
-      categoryMap.set(cat.name, { ...cat, skills: [...cat.skills] })
-    }
-    for (const pcat of profileCategories) {
-      if (categoryMap.has(pcat.name)) {
-        const globalCat = categoryMap.get(pcat.name)
-        const globalSkillNames = new Set(globalCat.skills.map((s: any) => s.name))
-        for (const s of pcat.skills) {
-          if (!globalSkillNames.has(s.name)) {
-            globalCat.skills.push(s)
+    const seenSkillNames = new Set<string>()
+
+    for (const dir of externalDirs) {
+      // external_dirs may point either at a parent containing a `skills/`
+      // subdirectory, or directly at the skills directory itself (hermes
+      // writes e.g. `/root/.hermes/skills/` into config.yaml). Resolve to
+      // whichever actually exists and is a directory.
+      const candidateChild = join(dir, 'skills')
+      let skillsDir = dir
+      try {
+        const childStat = await stat(candidateChild)
+        if (childStat.isDirectory()) skillsDir = candidateChild
+      } catch { /* child doesn't exist — use dir itself */ }
+      const categories = await scanSkillsDir(skillsDir, bundledManifest, hubNames, profileDisabledList, usageStats)
+      for (const cat of categories) {
+        // Filter out skills that are globally disabled — they should never
+        // appear under any role.
+        const visibleSkills = cat.skills.filter((s: any) => !globalVisibleFilter.has(s.name))
+        if (visibleSkills.length === 0) continue
+        const existing = categoryMap.get(cat.name)
+        if (existing) {
+          // Merge skills into existing category, deduplicate by name
+          for (const skill of visibleSkills) {
+            if (!seenSkillNames.has(skill.name)) {
+              seenSkillNames.add(skill.name)
+              existing.skills.push(skill)
+            }
+          }
+        } else {
+          const filtered = visibleSkills.filter((s: any) => {
+            if (seenSkillNames.has(s.name)) return false
+            seenSkillNames.add(s.name)
+            return true
+          })
+          if (filtered.length > 0) {
+            categoryMap.set(cat.name, { ...cat, skills: filtered })
           }
         }
-      } else {
-        categoryMap.set(pcat.name, { ...pcat, skills: [...pcat.skills] })
       }
     }
     const categories = Array.from(categoryMap.values())
 
-    // Archived skills are not filtered (they are only shown in the archive tab)
+    // Archived skills (from global .archive only)
     const archived: any[] = []
     const archiveDir = join(globalSkillsDir, '.archive')
     const archiveEntries = await readdir(archiveDir, { withFileTypes: true }).catch(() => [] as import('fs').Dirent[])
@@ -399,7 +434,7 @@ export async function listAvailable(ctx: any) {
     }
     archived.sort((a: any, b: any) => a.name.localeCompare(b.name))
 
-    // Transform: enabled → disabled (inverted boolean for frontend compatibility)
+    // Transform: enabled → disabled (inverted boolean for frontend)
     const transformSkill = (skill: any) => {
       const { enabled, ...rest } = skill
       return { ...rest, disabled: enabled === false ? true : undefined }
