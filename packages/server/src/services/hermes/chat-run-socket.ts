@@ -1244,32 +1244,64 @@ export class ChatRunSocket {
 
           // 将 reasoning.available（整段思考）转成逐字流式的 reasoning.delta，
           // 让前端思考气泡呈现打字机效果。任何模型只要上游发了 reasoning.available
-          // 都能受益。不去重——即使与最终回答相同也展示（由用户选择）。
+          // 都能受益。
+          //
+          // 去重：某些上游（如 GLM 系）会把【最终回答】错装进 reasoning.available，
+          // 且时序在 message.delta 之后才到，内容与正文重叠。此时若仍当思考转发，
+          // 思考气泡会闪现一遍回答、又被后续正文/run.completed 冲掉，造成
+          // 「一会儿内容一会儿思考中」的抖动。因此当 reasoning 文本与已收到的正文
+          // 高度重叠时，视为非真正思考，不转发、不存储。
           if (parsed.event === 'reasoning.available' && session_id) {
             const reasoningText = parsed.text || parsed.delta || ''
             if (reasoningText) {
-              // 累积进 state.messages 的 reasoning 字段（持久化用）
               const st = this.sessionMap.get(session_id)
+              let last: any = null
               if (st) {
-                const last = [...st.messages].reverse().find(m => m.hermesSessionId === hermesSessionId && m.role === 'assistant')
-                if (last) {
-                  last.reasoning = (last.reasoning || '') + reasoningText
-                } else {
-                  st.messages.push({
-                    id: st.messages.length + 1,
-                    session_id,
-                    role: 'assistant',
-                    hermesSessionId,
-                    content: '',
-                    reasoning: reasoningText,
-                    timestamp: Math.floor(Date.now() / 1000),
-                  })
-                }
+                last = [...st.messages].reverse().find(m => m.hermesSessionId === hermesSessionId && m.role === 'assistant')
               }
-              // 整段思考直接作为单条 reasoning.delta 转发，打字机节奏由前端控制
-              // （前端 displayedThinking 游标按固定节奏追赶，流式 delta 与整段 available 统一）。
-              emit('reasoning.delta', { event: 'reasoning.delta', run_id: parsed.run_id, delta: reasoningText })
-              emit('reasoning.done', { event: 'reasoning.done', run_id: parsed.run_id })
+
+              // 已累积的正文（message.delta 拼接而来）
+              const answerText = (last?.content || '').trim()
+              const reasoningTrim = reasoningText.trim()
+              // 判定重叠：一方为另一方的子串，或二者高度相似（任一包含对方 > 60%）
+              const isOverlap = (() => {
+                if (!reasoningTrim || !answerText) return false
+                if (answerText.includes(reasoningTrim) || reasoningTrim.includes(answerText)) {
+                  // 排除极短串误判（如都含「你好」）
+                  return reasoningTrim.length >= 4 && answerText.length >= 4
+                }
+                const shorter = reasoningTrim.length <= answerText.length ? reasoningTrim : answerText
+                const longer = reasoningTrim.length <= answerText.length ? answerText : reasoningTrim
+                // 简易重叠度： shorter 中有多少字符出现在 longer
+                let hit = 0
+                for (const ch of shorter) if (longer.includes(ch)) hit++
+                return hit / shorter.length > 0.6 && shorter.length >= 8
+              })()
+
+              if (isOverlap) {
+                logger.info({ sessionId: session_id, len: reasoningTrim.length }, '[chat-run-socket] reasoning.available overlaps with answer content, skipping (not real reasoning)')
+              } else {
+                // 真正的思考：累积进 state.messages 的 reasoning 字段（持久化用）
+                if (st) {
+                  if (last) {
+                    last.reasoning = (last.reasoning || '') + reasoningText
+                  } else {
+                    st.messages.push({
+                      id: st.messages.length + 1,
+                      session_id,
+                      role: 'assistant',
+                      hermesSessionId,
+                      content: '',
+                      reasoning: reasoningText,
+                      timestamp: Math.floor(Date.now() / 1000),
+                    })
+                  }
+                }
+                // 整段思考直接作为单条 reasoning.delta 转发，打字机节奏由前端控制
+                // （前端 displayedThinking 游标按固定节奏追赶，流式 delta 与整段 available 统一）。
+                emit('reasoning.delta', { event: 'reasoning.delta', run_id: parsed.run_id, delta: reasoningText })
+                emit('reasoning.done', { event: 'reasoning.done', run_id: parsed.run_id })
+              }
             }
             return // 不再透传 reasoning.available 原事件
           }
