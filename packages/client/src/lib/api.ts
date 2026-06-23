@@ -613,7 +613,9 @@ export function visibleSessionMessages(messages: ChatHistoryMessage[] = []): Cha
     .filter(isVisibleSessionMessage)
     .map(msg => {
       const attachments = extractAttachments(msg.content)
-      const content = visibleMessageContent(msg)
+      let content = visibleMessageContent(msg)
+      // Remove [File: ...] and [Image: ...] patterns from text since they appear as attachments
+      content = content.replace(/\[(?:File|Image):\s*[^\]]+\]/g, '').trim()
       return {
         ...msg,
         content,
@@ -900,15 +902,6 @@ export async function uploadSkillZip(file: File): Promise<Skill> {
 
 export function downloadSkillUrl(name: string): string {
   return `${API_URL}/api/employee/skills/${encodeURIComponent(name)}/download`
-}
-
-export async function getStatus(): Promise<Record<string, unknown>> {
-  return fetchJSON<Record<string, unknown>>('/api/employee/status')
-}
-
-export async function ping(): Promise<{ message: string }> {
-  // Check the user's OpenClaw container status, not just the gateway
-  return fetchJSON<{ message: string }>('/api/employee/ping')
 }
 
 // ---------------------------------------------------------------------------

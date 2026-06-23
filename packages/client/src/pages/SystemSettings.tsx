@@ -16,7 +16,6 @@ import {
   Clock,
 } from 'lucide-react'
 import {
-  getStatus,
   fetchJSON,
   restartGateway,
   getNetworkBlacklist,
@@ -44,7 +43,6 @@ interface GatewayConfig {
 }
 
 export default function SystemSettings() {
-  const [status, setStatus] = useState<Record<string, unknown> | null>(null)
   const [config, setConfig] = useState<GatewayConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -199,8 +197,7 @@ export default function SystemSettings() {
     setLoading(true)
     setError('')
     try {
-      const [statusData, configData, sensitiveData, blacklistData, contextData, sessionResetData, monitorData] = await Promise.all([
-        getStatus().catch(() => null),
+      const [configData, sensitiveData, blacklistData, contextData, sessionResetData, monitorData] = await Promise.all([
         fetchJSON<{ config: GatewayConfig }>('/api/employee/config?section=gateway').catch(() => ({ config: null })),
         fetchJSON<{ sensitive?: { enabled?: boolean } }>('/api/employee/config?section=sensitive').catch(() => ({})),
         getNetworkBlacklist().catch(() => ({ enabled: false, policy: 'block' as const, rules: [] })),
@@ -208,7 +205,6 @@ export default function SystemSettings() {
         fetchJSON<{ session_reset?: any }>('/api/employee/config?section=session_reset').catch(() => ({})),
         fetchJSON<{ realtime_monitor?: any }>('/api/employee/config?section=realtime_monitor').catch(() => ({})),
       ])
-      setStatus(statusData)
       if (configData.config) {
         const cfg = configData.config
         setConfig(cfg)
@@ -483,8 +479,6 @@ export default function SystemSettings() {
       setRestartConfirmOpen(false)
     }
   }
-
-  const gatewayConnected = status?.gateway_connected === true
 
   if (loading) {
     return (
