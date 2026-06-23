@@ -56,7 +56,13 @@
       "Read(//root/.hermes/**)",
       "Bash(npm ls *)",
       "Bash(npx --no-install playwright --version)",
-      "Bash(apt list *)"
+      "Bash(apt list *)",
+      "Bash(timeout 5 bash *)",
+      "Bash(systemctl show *)",
+      "Bash(echo \" default: PID $\\(systemctl show hermes-gateway -p MainPID)",
+      "Bash(podman exec *)",
+      "Bash(hermes -p monica skills list)",
+      "Bash(hermes -p default skills list)"
     ]
   },
   "enableAllProjectMcpServers": true,
