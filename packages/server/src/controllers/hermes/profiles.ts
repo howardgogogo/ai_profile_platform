@@ -184,10 +184,13 @@ export async function create(ctx: any) {
     let gatewayError: string | null = null
     const mgr = getGatewayManagerInstance()
     if (mgr) {
-      try { await mgr.start(name) } catch (err: any) {
-        logger.error(err, 'Failed to start gateway for profile "%s" (non-fatal, profile created successfully)', name)
-        gatewayError = err.message
-      }
+      // Fire-and-forget: gateway start can take 30s+ when systemd start times
+      // out and falls back to run mode.  Don't block the create response on it
+      // — the gateway will be ready by the time the user navigates around.
+      // Errors are logged but never surfaced to this request.
+      void mgr.start(name).catch((err: any) => {
+        logger.error(err, 'Background gateway start failed for profile "%s" (non-fatal, profile created successfully)', name)
+      })
     }
 
     try {
