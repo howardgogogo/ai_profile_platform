@@ -393,7 +393,9 @@ export async function setConfigModel(ctx: any) {
         // poolKey is the provider name (e.g. "deepseek"), not p.name
         const cleanKey = poolKey.startsWith('custom:') ? poolKey.slice('custom:'.length) : poolKey
         const nameKey = cleanKey.trim().toLowerCase().replace(/ /g, '-')
-        const existing = (config.custom_providers as any[]).find(e => e.name === nameKey)
+        const existing = (config.custom_providers as any[]).find(
+          (e: any) => e.name.trim().toLowerCase().replace(/ /g, '-') === nameKey
+        )
         if (existing) {
           // Update existing — map camelCase from frontend to snake_case in config
           if (p.baseUrl !== undefined) existing.base_url = p.baseUrl || undefined
