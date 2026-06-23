@@ -19,7 +19,6 @@ import {
   Pencil,
   Clock,
   Search,
-  Brain,
 } from 'lucide-react'
 import MarkdownContent from '../components/MarkdownContent'
 import { useNotifications } from '../components/NotificationProvider'
@@ -55,6 +54,48 @@ interface EmployeeInfo {
   id: string
   name: string
   emoji: string
+}
+
+/** 带橙色光线的发光灯泡图标 */
+function GlowingBulb({ size = 12, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      {/* 放射的橙色光线 */}
+      <g stroke="#f97316" strokeWidth={1.6} className="origin-center [animation:bulb-pulse_1.8s_ease-in-out_infinite]">
+        <line x1="12" y1="1.5" x2="12" y2="4" />
+        <line x1="4.5" y1="4.5" x2="6.2" y2="6.2" />
+        <line x1="1.5" y1="12" x2="4" y2="12" />
+        <line x1="4.5" y1="19.5" x2="6.2" y2="17.8" />
+        <line x1="19.5" y1="4.5" x2="17.8" y2="6.2" />
+        <line x1="22.5" y1="12" x2="20" y2="12" />
+        <line x1="19.5" y1="19.5" x2="17.8" y2="17.8" />
+      </g>
+      {/* 灯泡本体 */}
+      <path
+        d="M9 18h6M10 21h4"
+        stroke="#f97316"
+        strokeWidth={1.6}
+      />
+      <path
+        d="M12 3a6 6 0 0 0-4 10.5c.7.7 1.2 1.5 1.4 2.5h5.2c.2-1 .7-1.8 1.4-2.5A6 6 0 0 0 12 3Z"
+        fill="#fde68a"
+        fillOpacity={0.55}
+        stroke="#f97316"
+        strokeWidth={1.6}
+      />
+    </svg>
+  )
 }
 
 const PRESET_EMPLOYEES: EmployeeInfo[] = [
@@ -332,16 +373,65 @@ export default function Chat() {
   const rawStreamTextRef = useRef('')
   const targetTextRef = useRef('')
   const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  // 正文打字机：displayedAnswer 始终落后于已到达的 streamingText（targetTextRef），
+  // 按固定节奏追赶，让回答气泡与思考气泡一样逐字铺开，而非随 delta 突进。
+  const [displayedAnswer, setDisplayedAnswer] = useState('')
+  const displayedAnswerRef = useRef('')
+  const [answerTyping, setAnswerTyping] = useState(false)
 
   const setStreamingText = useCallback((text: string) => {
     setStreamingTextState(text)
     rawStreamTextRef.current = ''
     targetTextRef.current = ''
+    displayedAnswerRef.current = ''
+    setDisplayedAnswer('')
+    setAnswerTyping(false)
     if (typewriterTimerRef.current) {
       clearInterval(typewriterTimerRef.current)
       typewriterTimerRef.current = null
     }
   }, [])
+
+  // 启动正文打字机：固定节奏逐字推进，积压较多时小幅加速追赶（封顶 3 字/拍）。
+  const startAnswerTyper = useCallback(() => {
+    if (typewriterTimerRef.current) return
+    setAnswerTyping(true)
+    typewriterTimerRef.current = setInterval(() => {
+      const full = targetTextRef.current
+      const cur = displayedAnswerRef.current
+      if (cur.length >= full.length) return
+      const lag = full.length - cur.length
+      const step = lag > 240 ? 3 : lag > 80 ? 2 : 1
+      const next = full.slice(0, cur.length + step)
+      displayedAnswerRef.current = next
+      setDisplayedAnswer(next)
+    }, 28)
+  }, [])
+
+  // 一次性补齐剩余正文并停止定时器：run 结束时调用，避免最后一段滞后。
+  const flushAnswerTyper = useCallback(() => {
+    setAnswerTyping(false)
+    if (typewriterTimerRef.current) {
+      clearInterval(typewriterTimerRef.current)
+      typewriterTimerRef.current = null
+    }
+    const full = targetTextRef.current
+    if (displayedAnswerRef.current !== full) {
+      displayedAnswerRef.current = full
+      setDisplayedAnswer(full)
+    }
+  }, [])
+
+  // 仅更新可见正文，不清空原始累积器（rawStreamTextRef）。
+  // handleMessageDelta 需要跨多个 delta 累积原始文本，才能正确剥离内嵌的
+  // <thinking> 标签；若用 setStreamingText 会把累积器清掉，导致被切分的标签
+  // 片段泄漏进正文气泡、出现「思考时下面闪现文字」的抖动。
+  // 同时更新打字机目标并启动逐字推进。
+  const patchStreamingText = useCallback((text: string) => {
+    setStreamingTextState(text)
+    targetTextRef.current = text
+    startAnswerTyper()
+  }, [startAnswerTyper])
 
   // Thinking / reasoning state
   const [thinkingContent, setThinkingContent] = useState('')
@@ -353,36 +443,28 @@ export default function Chat() {
   const [displayedThinking, setDisplayedThinking] = useState('')
   const displayedThinkingRef = useRef('')
   const thinkingTyperRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  // 打字机是否正在逐字推进——用于控制打字光标显隐
+  const [thinkingTyping, setThinkingTyping] = useState(false)
+  // 正文（最终回答）是否已开始流式。打字机追上全文后，若已开始正文则折叠思考气泡；
+  // 若尚未开始则保持展开继续铺，避免思考被提前截断。
+  const answerStartedRef = useRef(false)
   const clearThinking = useCallback(() => {
     setThinkingContent('')
     thinkingContentRef.current = ''
     setDisplayedThinking('')
     displayedThinkingRef.current = ''
     setThinkingCollapsed(false)
+    setThinkingTyping(false)
+    answerStartedRef.current = false
     if (thinkingTyperRef.current) {
       clearInterval(thinkingTyperRef.current)
       thinkingTyperRef.current = null
     }
   }, [])
 
-  // 启动打字机：每 TICK_MS 推进 1 字；积压超过 LAG_THRESHOLD 时按比例加速追赶，
-  // 避免超长思考要等很久。游标追上后保持定时器空转，等后续 delta 继续追加。
-  const startThinkingTyper = useCallback(() => {
-    if (thinkingTyperRef.current) return
-    thinkingTyperRef.current = setInterval(() => {
-      const full = thinkingContentRef.current
-      const cur = displayedThinkingRef.current
-      if (cur.length >= full.length) return
-      const lag = full.length - cur.length
-      const step = lag > 180 ? Math.ceil(lag / 12) : 1
-      const next = full.slice(0, cur.length + step)
-      displayedThinkingRef.current = next
-      setDisplayedThinking(next)
-    }, 18)
-  }, [])
-
-  // 一次性补齐剩余文本并停止定时器：reasoning.done / 最终回答开始 / 结束时调用
+  // 一次性补齐剩余文本并停止定时器：最终回答开始 / 结束时调用
   const flushThinkingTyper = useCallback(() => {
+    setThinkingTyping(false)
     if (thinkingTyperRef.current) {
       clearInterval(thinkingTyperRef.current)
       thinkingTyperRef.current = null
@@ -392,6 +474,30 @@ export default function Chat() {
       displayedThinkingRef.current = full
       setDisplayedThinking(full)
     }
+  }, [])
+
+  // 启动打字机：固定节奏逐字推进，让思考内容稳定地「打」出来，而不是整段瞬间闪现。
+  // 积压较多时小幅加速追赶（封顶 3 字/拍），既避免超长思考等太久，又保留可见的逐字感。
+  // 追上全文后保持空转等后续 delta；折叠只由 run 结束/手动触发，避免与正文流式拉锯抖动。
+  const startThinkingTyper = useCallback(() => {
+    if (thinkingTyperRef.current) return
+    setThinkingTyping(true)
+    thinkingTyperRef.current = setInterval(() => {
+      const full = thinkingContentRef.current
+      const cur = displayedThinkingRef.current
+      if (cur.length >= full.length) return
+      const lag = full.length - cur.length
+      const step = lag > 240 ? 3 : lag > 80 ? 2 : 1
+      const next = full.slice(0, cur.length + step)
+      displayedThinkingRef.current = next
+      setDisplayedThinking(next)
+    }, 28)
+  }, [])
+
+  // 正文（最终回答）已开始流式。思考气泡保持展开（与回答气泡并存），
+  // 不再折叠——折叠统一交给 run 结束，彻底消除展开/折叠拉锯导致的闪烁抖动。
+  const markAnswerStarted = useCallback(() => {
+    answerStartedRef.current = true
   }, [])
 
   // Files
@@ -455,8 +561,14 @@ export default function Chat() {
     }
   }, [])
 
+  const scrollRafRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null)
   const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    // 用 rAF 合并同一帧内的多次滚动请求，避免流式高频更新时卡顿。
+    if (scrollRafRef.current) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    })
   }, [])
 
   // Load sessions
@@ -517,6 +629,16 @@ export default function Chat() {
   useEffect(() => {
     scrollToBottom()
   }, [messages, scrollToBottom])
+
+  // 流式输出（思考气泡逐字 / 正文逐字）期间持续滚动到底部，避免新内容被输入框遮住。
+  // messages 不变，所以上面的 effect 不会触发；这里单独监听流式 state。
+  // 正文监听 displayedAnswer（打字机当前铺到的位置），而非 streamingText（已到达全文），
+  // 这样滚动节奏与逐字铺开一致。
+  useEffect(() => {
+    if (displayedAnswer || displayedThinking || thinkingContent) {
+      scrollToBottom()
+    }
+  }, [displayedAnswer, displayedThinking, thinkingContent, scrollToBottom])
 
   useEffect(() => {
     loadEmployeesCatalog()
@@ -1037,6 +1159,8 @@ export default function Chat() {
         setTransientToolName('')
         setTransientToolInput(null)
         setSending(true)
+        // run 真正开始：清掉 sendChatMessage 30s 超时抛出的误报 "Chat timeout"
+        setError('')
       }
       // Track all working sessions regardless of current view
       setWorkingSessions(prev => new Set(prev).add(data.session_id))
@@ -1050,32 +1174,43 @@ export default function Chat() {
       if (text) {
         thinkingContentRef.current += text
         setThinkingContent(thinkingContentRef.current)
-        setThinkingCollapsed(false) // expand during active thinking
+        // 始终保持展开并启动打字机；不再因正文开始而折叠，避免展开/折叠拉锯抖动。
+        setThinkingCollapsed(false)
         startThinkingTyper()
       }
     }
 
     // reasoning.available（整段思考，非流式增量）——兜底直填。
     // 正常情况下网关已将其转成逐字 reasoning.delta，此 handler 仅作兜底。
+    // 某些模型（如 GLM 系）会重复发送 reasoning.available，多次到达改为累加
+    // （换行分隔）而非覆盖，避免互相冲掉。始终展开 + 启动打字机；不折叠。
     const handleReasoningAvailable = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
       if (sseCompletedRef.current) return
       const text = data.text || data.delta || ''
       if (!text) return
-      thinkingContentRef.current = text
-      setThinkingContent(text)
+      const prev = thinkingContentRef.current
+      const next = prev ? `${prev}\n${text}` : text
+      thinkingContentRef.current = next
+      setThinkingContent(next)
+      // 始终保持展开并启动打字机；不再因正文开始而折叠。
       setThinkingCollapsed(false)
       startThinkingTyper()
     }
 
-    // 网关逐字推完 reasoning.delta 后发送，触发思考气泡折叠
+    // 网关逐字推完 reasoning.delta 后发送。注意：GLM 等模型把整段思考作为
+    // reasoning.available 一次性发出，服务器立刻转成 reasoning.delta + reasoning.done，
+    // 两条事件间隔仅几毫秒。若在这里立刻 flush + 折叠，气泡刚展开就被塌回，打字机
+    // 根本来不及逐字铺开（表现为思考内容只在一个小折叠条里闪一下）。
+    // 因此这里不再 flush/折叠：保持展开，让前端打字机按自己的节奏把思考逐字铺完。
+    // 折叠交给「正文开始流式」(handleMessageDelta) 或「run 结束」(clearThinking) 兜底。
     const handleReasoningDone = (data: any) => {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
+      // 只确保打字机在跑（整段到达时可能尚未启动），不补齐、不折叠。
       if (thinkingContentRef.current) {
-        flushThinkingTyper() // 补齐剩余文本再折叠
-        setThinkingCollapsed(true)
+        startThinkingTyper()
       }
     }
 
@@ -1095,23 +1230,23 @@ export default function Chat() {
         if (inlineThinking) {
           thinkingContentRef.current = inlineThinking
           setThinkingContent(inlineThinking)
-          // 思考过程中：思考气泡展开；最终回答开始（visibleText 非空）才折叠
+          // 思考过程中：思考气泡展开；最终回答开始（visibleText 非空）则标记，
+          // 让打字机把思考逐字铺完再折叠，而非立刻截断。
           if (visibleText) {
-            flushThinkingTyper()
-            setThinkingCollapsed(true)
+            markAnswerStarted()
           } else {
             setThinkingCollapsed(false)
             startThinkingTyper()
           }
         } else if (thinkingContentRef.current && visibleText) {
-          // 单独的 reasoning.delta 事件累积过 thinking，现在最终回答开始，折叠
-          flushThinkingTyper()
-          setThinkingCollapsed(true)
+          // 单独的 reasoning.delta 事件累积过 thinking，现在最终回答开始：
+          // 同样让打字机铺完再折叠。
+          markAnswerStarted()
         }
 
         setTransientToolName('')
         setTransientToolInput(null)
-        setStreamingText(visibleText)
+        patchStreamingText(visibleText)
       }
     }
 
@@ -1127,6 +1262,8 @@ export default function Chat() {
       if (!currentKey || data.session_id !== currentKey) return
       if (sseCompletedRef.current) return
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+      // run 结束：先把正文打字机一次性补齐，展示完整回答，再加载持久化消息替换。
+      flushAnswerTyper()
       loadSessionMessages(currentKey).then((messages) => {
         setMessages(messages)
         setStreamingText('')
@@ -1166,9 +1303,11 @@ export default function Chat() {
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (data.session_id !== currentKey) return
       setStreamingText('')
-      // Collapse thinking bubble — tool call is starting
+      // 工具调用开始时：把思考打字机一次性补齐并保持展开，
+      // 让思考全文可见，工具调用气泡显示在其下方，而非把思考折叠掉。
       if (thinkingContentRef.current) {
-        setThinkingCollapsed(true)
+        flushThinkingTyper()
+        setThinkingCollapsed(false)
       }
       const toolName = data.tool || data.name || '调用工具'
       const toolInput = data.input ?? data.arguments ?? data.args ?? null
@@ -1803,7 +1942,7 @@ export default function Chat() {
                               ) : (
                                 <ChevronRight size={12} className="shrink-0" />
                               )}
-                              <Brain size={12} className="shrink-0 text-primary" />
+                              <GlowingBulb size={12} className="text-primary" />
                               <span className="font-medium">思考过程</span>
                             </button>
                             {expandedThinkingMsgIdx === i && (
@@ -1904,9 +2043,9 @@ export default function Chat() {
                           </div>
                         )
                       })()}
-                      <div className="flex flex-col gap-2 w-full max-w-[95%] sm:max-w-[88%]">
+                      <div className="flex flex-col gap-2 w-full min-w-0">
                         {(thinkingContent || (!transientToolName && !streamingText)) && (
-                          <div className="self-start rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden w-64 max-w-full">
+                          <div className={`rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden ${thinkingCollapsed || !thinkingContent ? 'w-72 shrink-0' : 'w-full max-w-md'}`}>
                             <button
                               type="button"
                               onClick={() => thinkingContent && setThinkingCollapsed(prev => !prev)}
@@ -1917,7 +2056,7 @@ export default function Chat() {
                               ) : (
                                 <ChevronDown size={12} className="shrink-0" />
                               )}
-                              <Brain size={12} className="shrink-0 text-primary" />
+                              <GlowingBulb size={12} className="text-primary" />
                               <span className="font-medium whitespace-nowrap">
                                 {thinkingContent && (streamingText || sseCompletedRef.current) ? '思考过程' : '思考中...'}
                               </span>
@@ -1926,14 +2065,17 @@ export default function Chat() {
                               )}
                             </button>
                             {!thinkingCollapsed && thinkingContent && (
-                              <div className="px-4 pb-3 pt-1 text-sm text-text-primary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-relaxed max-w-[85vw] sm:max-w-prose">
+                              <div className="w-full min-w-0 px-6 pb-6 pt-4 text-base text-text-primary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-8 min-h-[260px] bg-bg-secondary/30">
                                 {displayedThinking}
+                                {thinkingTyping && (
+                                  <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
+                                )}
                               </div>
                             )}
                           </div>
                         )}
                         {(transientToolName || streamingText) && (
-                        <div className="rounded-2xl px-4 py-3 bg-bg-tertiary border border-border-subtle">
+                        <div className="w-full max-w-md rounded-2xl px-4 py-3 bg-bg-tertiary border border-border-subtle">
                           {transientToolName ? (
                             <div className="text-sm text-text-tertiary break-all">
                               <div className="flex items-center gap-2">
@@ -1953,7 +2095,10 @@ export default function Chat() {
                             </div>
                           ) : (
                             <div className="text-sm text-text-secondary whitespace-pre-wrap break-all">
-                              {streamingText}
+                              {displayedAnswer}
+                              {answerTyping && (
+                                <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
+                              )}
                             </div>
                           )}
                         </div>
@@ -1969,8 +2114,16 @@ export default function Chat() {
             {/* Error */}
             {error && (
               <div className="px-5 py-2">
-                <div className="rounded-xl bg-error-bg px-3 py-2.5 text-xs text-error max-w-3xl mx-auto border border-error/20">
-                  {error}
+                <div className="flex items-start gap-2 rounded-xl bg-error-bg px-3 py-2.5 text-xs text-error max-w-3xl mx-auto border border-error/20">
+                  <span className="flex-1 break-words">{error}</span>
+                  <button
+                    type="button"
+                    onClick={() => setError('')}
+                    className="shrink-0 -mt-0.5 rounded p-0.5 text-error/70 hover:text-error hover:bg-error/10 transition-colors"
+                    aria-label="关闭提示"
+                  >
+                    <X size={14} />
+                  </button>
                 </div>
               </div>
             )}

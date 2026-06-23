@@ -393,6 +393,11 @@ body {
   50% { box-shadow: 0 0 32px rgba(249, 115, 22, 0.35); }
 }
 
+@keyframes bulb-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
 .animate-fade-in {
   animation: fadeIn 0.25s ease-out;
 }
