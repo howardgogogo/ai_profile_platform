@@ -7,7 +7,20 @@
     <title>ONEClaw</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- React 挂载前的首屏占位，挂载后会被自动替换。用内联样式/脚本避免外部资源阻塞。 -->
+      <div id="app-boot-splash" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0f0f10;color:#e5e5e5;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:18px;">
+          <div style="width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#fb923c,#f97316);box-shadow:0 0 24px rgba(249,115,22,.45);"></div>
+          <div style="display:flex;gap:6px;">
+            <span style="width:8px;height:8px;border-radius:50%;background:#fb923c;opacity:.4;animation:app-boot-pulse 1.2s infinite ease-in-out;"></span>
+            <span style="width:8px;height:8px;border-radius:50%;background:#fb923c;opacity:.4;animation:app-boot-pulse 1.2s infinite ease-in-out .15s;"></span>
+            <span style="width:8px;height:8px;border-radius:50%;background:#fb923c;opacity:.4;animation:app-boot-pulse 1.2s infinite ease-in-out .3s;"></span>
+          </div>
+        </div>
+      </div>
+      <style>#app-boot-splash{opacity:1;transition:opacity .2s}@keyframes app-boot-pulse{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}</style>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
