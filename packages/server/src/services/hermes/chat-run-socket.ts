@@ -144,6 +144,7 @@ interface SessionMessage {
   tool_call_id?: string | null
   tool_calls?: any[] | null
   tool_name?: string | null
+  tool_input?: any
   timestamp: number
   token_count?: number | null
   finish_reason?: string | null
@@ -1260,26 +1261,35 @@ export class ChatRunSocket {
                 last = [...st.messages].reverse().find(m => m.hermesSessionId === hermesSessionId && m.role === 'assistant')
               }
 
-              // 已累积的正文（message.delta 拼接而来）
-              const answerText = (last?.content || '').trim()
               const reasoningTrim = reasoningText.trim()
-              // 判定重叠：一方为另一方的子串，或二者高度相似（任一包含对方 > 60%）
-              const isOverlap = (() => {
-                if (!reasoningTrim || !answerText) return false
-                if (answerText.includes(reasoningTrim) || reasoningTrim.includes(answerText)) {
-                  // 排除极短串误判（如都含「你好」）
-                  return reasoningTrim.length >= 4 && answerText.length >= 4
+              // 重叠判定：一方为另一方的子串，或二者高度相似（shorter 中 > 60% 字符出现在 longer）
+              const overlaps = (a: string, b: string): boolean => {
+                if (!a || !b) return false
+                if (a.includes(b) || b.includes(a)) {
+                  return a.length >= 4 && b.length >= 4
                 }
-                const shorter = reasoningTrim.length <= answerText.length ? reasoningTrim : answerText
-                const longer = reasoningTrim.length <= answerText.length ? answerText : reasoningTrim
-                // 简易重叠度： shorter 中有多少字符出现在 longer
+                const shorter = a.length <= b.length ? a : b
+                const longer = a.length <= b.length ? b : a
                 let hit = 0
                 for (const ch of shorter) if (longer.includes(ch)) hit++
                 return hit / shorter.length > 0.6 && shorter.length >= 8
-              })()
+              }
+
+              // 已累积的正文（message.delta 拼接而来）
+              const answerText = (last?.content || '').trim()
+              // 已累积的思考（reasoning.delta 逐字拼接而来）
+              const existingReasoning = (last?.reasoning || '').trim()
+
+              // 两种重复都要跳过：
+              // 1) 思考与正文重叠 —— 上游把【最终回答】错装进 reasoning.available（GLM 系常见）
+              // 2) 思考与已有思考重叠 —— 上游先逐字 reasoning.delta 发完整段，
+              //    正文出来后又补一个内容相同的 reasoning.available（volces 等）。
+              //    不去重会导致 last.reasoning 重复存储、再 emit 一遍 reasoning.delta，
+              //    思考气泡在正文出现后又闪一遍。
+              const isOverlap = overlaps(reasoningTrim, answerText) || overlaps(reasoningTrim, existingReasoning)
 
               if (isOverlap) {
-                logger.info({ sessionId: session_id, len: reasoningTrim.length }, '[chat-run-socket] reasoning.available overlaps with answer content, skipping (not real reasoning)')
+                logger.info({ sessionId: session_id, len: reasoningTrim.length }, '[chat-run-socket] reasoning.available overlaps existing reasoning/answer, skipping (duplicate)')
               } else {
                 // 真正的思考：累积进 state.messages 的 reasoning 字段（持久化用）
                 if (st) {
