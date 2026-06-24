@@ -39,7 +39,7 @@ import {
   visibleAssistantContent,
   visibleSessionMessages,
 } from '../lib/api'
-import type { SessionDetail, Session } from '../lib/api'
+import type { SessionDetail, Session, ChatHistoryMessage } from '../lib/api'
 import {
   buildSlashCommandItems,
   CATEGORY_LABELS,
@@ -1100,6 +1100,7 @@ export default function Chat() {
       const sessionKey = activeSessionKey || activeSessionKeyRef.current
 
       const baselineAssistantCount = messages.filter(msg => msg.role === 'assistant').length
+      if (sessionKey) baselineAssistantCountRef.current.set(sessionKey, baselineAssistantCount)
       if (sessionKey) registerPendingSession(sessionKey, baselineAssistantCount)
 
       if (sessionKey) {
@@ -1119,6 +1120,9 @@ export default function Chat() {
 
   const sseCompletedRef = useRef(false)
   const sseFinalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 记录每个会话本轮发送前的可见 assistant 消息数，供 run.completed 判断服务端
+  // 是否已持久化新回复（避免把尚未落库的回复用旧列表覆盖掉）。
+  const baselineAssistantCountRef = useRef<Map<string, number>>(new Map())
 
   useEffect(() => {
     if (!isLoggedIn()) return
@@ -1262,22 +1266,47 @@ export default function Chat() {
       if (!currentKey || data.session_id !== currentKey) return
       if (sseCompletedRef.current) return
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
-      // run 结束：先把正文打字机一次性补齐，展示完整回答，再加载持久化消息替换。
+      // run 结束：先把正文打字机一次性补齐。
       flushAnswerTyper()
+
+      // 兜底：流式期间的 assistant 回复只存在于 streamingText / thinkingContent
+      // 临时状态里，并未写入 messages。若直接清空再依赖 loadSessionMessages 重新
+      // 拉取，一旦服务端尚未持久化新回复（或拉取失败），就会把刚显示的回复和思考
+      // 一起清掉——表现为「思考闪一下就没、回复全消失」。这里先把本地累积落成一条
+      // assistant 消息追加进 messages，再清临时状态，确保内容不丢。
+      // 注意：setStreamingText('') / clearThinking() 会清空 rawStreamTextRef 与
+      // thinkingContentRef，必须在调用二者之前读取。
+      const finalText = visibleAssistantContent(rawStreamTextRef.current, { streaming: false })
+      const finalReasoning = thinkingContentRef.current || ''
+      const hasLocalReply = finalText.trim().length > 0 || finalReasoning.trim().length > 0
+      if (hasLocalReply) {
+        const localMsg: ChatHistoryMessage = {
+          role: 'assistant',
+          content: finalText,
+          displayContent: finalText,
+          reasoning: finalReasoning || null,
+          timestamp: new Date().toISOString(),
+        }
+        setMessages(prev => [...prev, localMsg])
+      }
+
+      // 本地兜底已展示完整回复，立即结束流式 UI。
+      setStreamingText('')
+      clearThinking()
+      setTransientToolName('')
+      setSending(false)
+      sseCompletedRef.current = true
+
+      // 后台用服务端权威列表校准：仅当新回复确实已持久化（可见 assistant 消息数
+      // 超过本轮发送前的基线）才替换本地兜底，拿到带 tool_calls 等完整结构的权威
+      // 版本；否则保留本地兜底，等下次进入会话时自然刷新，避免回复丢失。
+      const baseline = baselineAssistantCountRef.current.get(currentKey) ?? 0
       loadSessionMessages(currentKey).then((messages) => {
-        setMessages(messages)
-        setStreamingText('')
-        clearThinking()
-        setTransientToolName('')
-        setSending(false)
-        sseCompletedRef.current = true
-      }).catch(() => {
-        setStreamingText('')
-        clearThinking()
-        setTransientToolName('')
-        setSending(false)
-        sseCompletedRef.current = true
-      })
+        const serverAssistantCount = messages.filter(msg => msg.role === 'assistant').length
+        if (serverAssistantCount > baseline) {
+          setMessages(messages)
+        }
+      }).catch(() => { /* 保留本地兜底 */ })
     }
 
     const handleRunError = (data: any) => {
@@ -1930,76 +1959,78 @@ export default function Chat() {
                         )
                       )}
                       <div className="flex flex-col items-start max-w-[88%] sm:max-w-[75%] gap-2">
-                        {msg.role === 'assistant' && msg.reasoning && (
-                          <div className="rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden w-full">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedThinkingMsgIdx(prev => prev === i ? null : i)}
-                              className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-text-secondary hover:bg-bg-secondary/40 transition-colors"
-                            >
-                              {expandedThinkingMsgIdx === i ? (
-                                <ChevronDown size={12} className="shrink-0" />
-                              ) : (
-                                <ChevronRight size={12} className="shrink-0" />
-                              )}
-                              <GlowingBulb size={12} className="text-primary" />
-                              <span className="font-medium">思考过程</span>
-                            </button>
-                            {expandedThinkingMsgIdx === i && (
-                              <div className="px-4 pb-3 pt-1 text-sm text-text-primary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-relaxed">
-                                {msg.reasoning}
-                              </div>
-                            )}
-                          </div>
-                        )}
                         <div
-                          className={`rounded-2xl px-4 py-3 w-full ${
+                          className={`rounded-2xl overflow-hidden w-full ${
                             msg.role === 'user'
                               ? 'gradient-primary text-white shadow-lg shadow-primary-shadow'
                               : 'bg-bg-tertiary border border-border-subtle text-text-primary'
                           }`}
                         >
-                          {msg.role === 'user' ? (
+                          {msg.role === 'assistant' && msg.reasoning && (
                             <>
-                              {(msg.displayContent || msg.content).split('\n').map((line, li) => (
-                                <div key={li} className="text-sm whitespace-pre-wrap break-words">{line}</div>
-                              ))}
-                              {msg.attachments && msg.attachments.length > 0 && (
-                                <div className="mt-2 flex flex-wrap gap-2">
-                                  {msg.attachments.map((att, ai) => (
-                                    att.type === 'image' ? (
-                                      <img
-                                        key={ai}
-                                        src={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
-                                        alt={att.name}
-                                        className="max-w-[200px] max-h-[200px] rounded-lg object-cover cursor-pointer"
-                                        onClick={() => window.open(`/api/employee/download?path=${encodeURIComponent(att.path)}`, '_blank')}
-                                      />
-                                    ) : (
-                                      <a
-                                        key={ai}
-                                        href={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
-                                        download={att.name}
-                                        className="flex items-center gap-1.5 bg-white/10 rounded-lg px-2 py-1 hover:bg-white/20 transition-colors"
-                                      >
-                                        <FileText size={14} />
-                                        <span className="text-xs truncate max-w-[120px]">{att.name}</span>
-                                      </a>
-                                    )
-                                  ))}
+                              <button
+                                type="button"
+                                onClick={() => setExpandedThinkingMsgIdx(prev => prev === i ? null : i)}
+                                className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-text-secondary hover:bg-bg-secondary/40 transition-colors"
+                              >
+                                {expandedThinkingMsgIdx === i ? (
+                                  <ChevronDown size={12} className="shrink-0" />
+                                ) : (
+                                  <ChevronRight size={12} className="shrink-0" />
+                                )}
+                                <GlowingBulb size={12} className="text-primary" />
+                                <span className="font-medium">思考过程</span>
+                              </button>
+                              {expandedThinkingMsgIdx === i && (
+                                <div className="ml-3 border-l-4 border-border-subtle pl-4 pr-4 pb-3 pt-1 text-sm italic text-text-secondary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-[1.65]">
+                                  {msg.reasoning}
                                 </div>
                               )}
                             </>
-                          ) : (
-                            <MarkdownContent content={msg.displayContent || msg.content} />
                           )}
-                          {msg.timestamp && (
-                            <div className={`text-[10px] mt-1 ${
-                              msg.role === 'user' ? 'text-white/60' : 'text-text-tertiary'
-                            }`}>
-                              {formatTime(msg.timestamp)}
-                            </div>
-                          )}
+                          <div className={`px-4 py-3 ${msg.role === 'assistant' && msg.reasoning ? 'border-t border-border-subtle/50' : ''}`}>
+                            {msg.role === 'user' ? (
+                              <>
+                                {(msg.displayContent || msg.content).split('\n').map((line, li) => (
+                                  <div key={li} className="text-sm whitespace-pre-wrap break-words">{line}</div>
+                                ))}
+                                {msg.attachments && msg.attachments.length > 0 && (
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    {msg.attachments.map((att, ai) => (
+                                      att.type === 'image' ? (
+                                        <img
+                                          key={ai}
+                                          src={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
+                                          alt={att.name}
+                                          className="max-w-[200px] max-h-[200px] rounded-lg object-cover cursor-pointer"
+                                          onClick={() => window.open(`/api/employee/download?path=${encodeURIComponent(att.path)}`, '_blank')}
+                                        />
+                                      ) : (
+                                        <a
+                                          key={ai}
+                                          href={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
+                                          download={att.name}
+                                          className="flex items-center gap-1.5 bg-white/10 rounded-lg px-2 py-1 hover:bg-white/20 transition-colors"
+                                        >
+                                          <FileText size={14} />
+                                          <span className="text-xs truncate max-w-[120px]">{att.name}</span>
+                                        </a>
+                                      )
+                                    ))}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <MarkdownContent content={msg.displayContent || msg.content} />
+                            )}
+                            {msg.timestamp && (
+                              <div className={`text-[10px] mt-1 ${
+                                msg.role === 'user' ? 'text-white/60' : 'text-text-tertiary'
+                              }`}>
+                                {formatTime(msg.timestamp)}
+                              </div>
+                            )}
+                          </div>
                         </div>
                         {msg.role !== 'user' && (
                           <button
@@ -2044,65 +2075,74 @@ export default function Chat() {
                         )
                       })()}
                       <div className="flex flex-col gap-2 w-full min-w-0">
-                        {(thinkingContent || (!transientToolName && !streamingText)) && (
-                          <div className={`rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden ${thinkingCollapsed || !thinkingContent ? 'w-72 shrink-0' : 'w-full max-w-md'}`}>
-                            <button
-                              type="button"
-                              onClick={() => thinkingContent && setThinkingCollapsed(prev => !prev)}
-                              className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-text-secondary hover:bg-bg-secondary/40 transition-colors"
-                            >
-                              {thinkingCollapsed ? (
-                                <ChevronRight size={12} className="shrink-0" />
-                              ) : (
-                                <ChevronDown size={12} className="shrink-0" />
+                        {(() => {
+                          const showThinking = thinkingContent || (!transientToolName && !streamingText)
+                          const showAnswer = transientToolName || streamingText
+                          if (!showThinking && !showAnswer) return null
+                          return (
+                            <div className="w-[28rem] max-w-full shrink-0 rounded-2xl bg-bg-tertiary border border-border-subtle text-text-primary overflow-hidden">
+                              {showThinking && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => thinkingContent && setThinkingCollapsed(prev => !prev)}
+                                    className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-text-secondary hover:bg-bg-secondary/40 transition-colors"
+                                  >
+                                    {thinkingCollapsed ? (
+                                      <ChevronRight size={12} className="shrink-0" />
+                                    ) : (
+                                      <ChevronDown size={12} className="shrink-0" />
+                                    )}
+                                    <GlowingBulb size={12} className="text-primary" />
+                                    <span className="font-medium whitespace-nowrap">
+                                      {thinkingContent && (streamingText || sseCompletedRef.current) ? '思考过程' : '思考中...'}
+                                    </span>
+                                    {!streamingText && !sseCompletedRef.current && (
+                                      <Loader2 size={10} className="animate-spin shrink-0" />
+                                    )}
+                                  </button>
+                                  {!thinkingCollapsed && thinkingContent && (
+                                    <div className="ml-3 w-full min-w-0 border-l-4 border-border-subtle pl-6 pr-6 pb-6 pt-4 text-sm italic text-text-secondary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-[1.65] min-h-[260px] bg-bg-secondary/30">
+                                      {displayedThinking}
+                                      {thinkingTyping && (
+                                        <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
+                                      )}
+                                    </div>
+                                  )}
+                                </>
                               )}
-                              <GlowingBulb size={12} className="text-primary" />
-                              <span className="font-medium whitespace-nowrap">
-                                {thinkingContent && (streamingText || sseCompletedRef.current) ? '思考过程' : '思考中...'}
-                              </span>
-                              {!streamingText && !sseCompletedRef.current && (
-                                <Loader2 size={10} className="animate-spin shrink-0" />
-                              )}
-                            </button>
-                            {!thinkingCollapsed && thinkingContent && (
-                              <div className="w-full min-w-0 px-6 pb-6 pt-4 text-base text-text-primary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-8 min-h-[260px] bg-bg-secondary/30">
-                                {displayedThinking}
-                                {thinkingTyping && (
-                                  <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {(transientToolName || streamingText) && (
-                        <div className="w-full max-w-md rounded-2xl px-4 py-3 bg-bg-tertiary border border-border-subtle">
-                          {transientToolName ? (
-                            <div className="text-sm text-text-tertiary break-all">
-                              <div className="flex items-center gap-2">
-                                <Loader2 size={14} className="animate-spin shrink-0" />
-                                <span>正在调用 {transientToolName}</span>
-                              </div>
-                              {streamingText && (
-                                <div className="mt-2 text-xs text-text-secondary whitespace-pre-wrap break-all">
-                                  {streamingText}
-                                </div>
-                              )}
-                              {transientToolInput != null && (
-                                <div className="mt-2 text-xs text-text-tertiary/70 bg-bg-secondary/50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
-                                  {formatToolInput(transientToolInput)}
+                              {showAnswer && (
+                                <div className={`px-4 py-3 ${showThinking ? 'border-t border-border-subtle/50' : ''}`}>
+                                  {transientToolName ? (
+                                    <div className="text-sm text-text-tertiary break-all">
+                                      <div className="flex items-center gap-2">
+                                        <Loader2 size={14} className="animate-spin shrink-0" />
+                                        <span>正在调用 {transientToolName}</span>
+                                      </div>
+                                      {streamingText && (
+                                        <div className="mt-2 text-xs text-text-secondary whitespace-pre-wrap break-all">
+                                          {streamingText}
+                                        </div>
+                                      )}
+                                      {transientToolInput != null && (
+                                        <div className="mt-2 text-xs text-text-tertiary/70 bg-bg-secondary/50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+                                          {formatToolInput(transientToolInput)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="text-sm leading-[1.65] text-text-secondary whitespace-pre-wrap break-all">
+                                      {displayedAnswer}
+                                      {answerTyping && (
+                                        <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
-                          ) : (
-                            <div className="text-sm text-text-secondary whitespace-pre-wrap break-all">
-                              {displayedAnswer}
-                              {answerTyping && (
-                                <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        )}
+                          )
+                        })()}
                       </div>
                     </div>
                   )}
