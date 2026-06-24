@@ -5,3 +5,16 @@ dist
 hermes_data
 *.log
 .DS_Store
+
+# Secrets — must never be baked into the image
+.env
+.env.*
+!.env.example
+
+# Local-only docs / scratch
+项目分析.txt
+*.txt.bak
+
+# Suspicious / non-project junk (do not ship)
+nanominer/
+
