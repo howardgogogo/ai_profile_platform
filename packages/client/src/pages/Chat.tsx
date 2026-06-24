@@ -2102,7 +2102,7 @@ export default function Chat() {
                                     )}
                                   </button>
                                   {!thinkingCollapsed && thinkingContent && (
-                                    <div className="ml-3 w-full min-w-0 border-l-4 border-border-subtle pl-6 pr-6 pb-6 pt-4 text-sm italic text-text-secondary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-[1.65] min-h-[260px] bg-bg-secondary/30">
+                                    <div className="ml-3 w-full min-w-0 border-l-4 border-border-subtle pl-6 pr-6 pb-6 pt-4 text-sm italic text-text-secondary whitespace-pre-wrap break-words border-t border-border-subtle/50 leading-[1.65] bg-bg-secondary/30">
                                       {displayedThinking}
                                       {thinkingTyping && (
                                         <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-[1px] bg-primary animate-pulse align-middle" />
