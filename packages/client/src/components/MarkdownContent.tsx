@@ -35,7 +35,7 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
 
 const MarkdownContent = React.memo(function MarkdownContent({ content, className = '' }: { content: string; className?: string }) {
   return (
-    <div className={`markdown-body text-sm leading-relaxed ${className}`}>
+    <div className={`markdown-body text-sm leading-[1.65] ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
