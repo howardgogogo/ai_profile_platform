@@ -81,6 +81,17 @@ async function proxyRequest(ctx: Context, upstreamPath: string, method?: string)
   }
 
   if (!res.ok) {
+    // 上游网关返回 401/403 是网关侧 API key 鉴权失败，不是 web 用户会话过期。
+    // 绝不能原样透传 401——前端 fetchJSON 见到 401 会强制跳转 /login，把用户
+    // 错误地登出（表现为「点定时任务就跳登录页」）。统一转成 502 + 结构化错误，
+    // 让页面展示「获取失败」而非踢回登录。BFF 自身会话过期的 401 由 requireAuth
+    // 中间件在代理之前处理，不会走到这里。
+    if (res.status === 401 || res.status === 403) {
+      ctx.status = 502
+      ctx.set('Content-Type', 'application/json')
+      ctx.body = { error: { message: `网关鉴权失败（HTTP ${res.status}）：请检查该 profile 的 API_SERVER_KEY 配置` } }
+      return
+    }
     ctx.status = res.status
     ctx.set('Content-Type', 'application/json')
     ctx.body = await readUpstreamError(res)

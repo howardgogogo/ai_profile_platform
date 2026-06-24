@@ -245,6 +245,18 @@ export async function proxy(ctx: Context) {
         ctx.set(key, value)
       }
     })
+
+    // 上游网关 401/403 是网关 API key 鉴权失败，不是 web 会话过期。透传会触发
+    // 前端 fetchJSON 强制跳转 /login（误登出）。统一转 502 + 结构化错误。
+    // BFF 自身会话过期的 401 由 requireAuth 中间件在代理之前处理，不会走到这里。
+    if (res.status === 401 || res.status === 403) {
+      ctx.status = 502
+      ctx.remove('content-length')
+      ctx.set('Content-Type', 'application/json')
+      ctx.body = { error: { message: `网关鉴权失败（HTTP ${res.status}）` } }
+      return
+    }
+
     ctx.status = res.status
 
     // Intercept POST /v1/runs to capture run_id → session_id mapping
