@@ -1,33 +1,37 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import Login from './pages/Login'
-import Login1 from './pages/Login1'
-import Dashboard from './pages/Dashboard'
-import Agents from './pages/Agents'
-import AgentDetail from './pages/AgentDetail'
-import SkillStore from './pages/SkillStore'
-import AIModels from './pages/AIModels'
-import Sessions from './pages/Sessions'
-import Chat from './pages/Chat'
-import CronJobs from './pages/CronJobs'
-import FileManager from './pages/FileManager'
-import KnowledgeBase from './pages/KnowledgeBase'
-import SystemSettings from './pages/SystemSettings'
-import ApiAccess from './pages/ApiAccess'
-import Nodes from './pages/Nodes'
-import Plugins from './pages/Plugins'
-import TerminalPage from './pages/Terminal'
-import DesignSystem from './pages/DesignSystem'
-import UserHistory from './pages/UserHistory'
-import UserTasks from './pages/UserTasks'
-import EmployeeList from './pages/EmployeeList'
-import EmployeeForm from './pages/EmployeeForm'
-import EmployeeSkills from './pages/EmployeeSkills'
-import EmployeeKnowledge from './pages/EmployeeKnowledge'
-import MCPServers from './pages/MCPServers'
-import Profile from './pages/Profile'
 import { isLoggedIn } from './lib/api'
 import { ToastProvider } from './components/ToastProvider'
+
+// 路由级懒加载：首屏只编译当前路由对应的 chunk，避免 dev 下 25 个页面全量编译、
+// prod 下全打进首包，显著缩短白屏时间。
+const Login1 = lazy(() => import('./pages/Login1'))
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Agents = lazy(() => import('./pages/Agents'))
+const AgentDetail = lazy(() => import('./pages/AgentDetail'))
+const SkillStore = lazy(() => import('./pages/SkillStore'))
+const AIModels = lazy(() => import('./pages/AIModels'))
+const Sessions = lazy(() => import('./pages/Sessions'))
+const Chat = lazy(() => import('./pages/Chat'))
+const CronJobs = lazy(() => import('./pages/CronJobs'))
+const FileManager = lazy(() => import('./pages/FileManager'))
+const KnowledgeBase = lazy(() => import('./pages/KnowledgeBase'))
+const SystemSettings = lazy(() => import('./pages/SystemSettings'))
+const ApiAccess = lazy(() => import('./pages/ApiAccess'))
+const Nodes = lazy(() => import('./pages/Nodes'))
+const Plugins = lazy(() => import('./pages/Plugins'))
+const TerminalPage = lazy(() => import('./pages/Terminal'))
+const DesignSystem = lazy(() => import('./pages/DesignSystem'))
+const UserHistory = lazy(() => import('./pages/UserHistory'))
+const UserTasks = lazy(() => import('./pages/UserTasks'))
+const EmployeeList = lazy(() => import('./pages/EmployeeList'))
+const EmployeeForm = lazy(() => import('./pages/EmployeeForm'))
+const EmployeeSkills = lazy(() => import('./pages/EmployeeSkills'))
+const EmployeeKnowledge = lazy(() => import('./pages/EmployeeKnowledge'))
+const MCPServers = lazy(() => import('./pages/MCPServers'))
+const Profile = lazy(() => import('./pages/Profile'))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   // Dev/debug escape hatch: when the build sets VITE_AUTH_DISABLED=1 the SPA
@@ -55,6 +59,7 @@ function AdminEmployeesRedirect() {
 export default function App() {
   return (
     <ToastProvider>
+    <Suspense fallback={<RouteFallback />}>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/login1" element={<Login1 />} />
@@ -90,6 +95,20 @@ export default function App() {
         <Route path="profile" element={<Profile />} />
       </Route>
     </Routes>
+    </Suspense>
     </ToastProvider>
+  )
+}
+
+// 路由 chunk 加载期间的占位：此时 Layout 已挂载，只是子页面还在编译/下载。
+function RouteFallback() {
+  return (
+    <div className="flex h-full items-center justify-center text-text-secondary">
+      <div className="flex gap-1.5">
+        <span className="h-2 w-2 rounded-full bg-primary/50 animate-pulse" />
+        <span className="h-2 w-2 rounded-full bg-primary/50 animate-pulse [animation-delay:120ms]" />
+        <span className="h-2 w-2 rounded-full bg-primary/50 animate-pulse [animation-delay:240ms]" />
+      </div>
+    </div>
   )
 }

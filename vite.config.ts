@@ -55,6 +55,12 @@ export default defineConfig({
       'react',
       'react-dom',
       'react-router-dom',
+      'lucide-react',
+      'socket.io-client',
+      // markdown 渲染链路，多个页面间接依赖，预打包避免中途 re-optimize
+      'react-markdown',
+      'remark-gfm',
+      'rehype-highlight',
     ],
   },
   server: {
