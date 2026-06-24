@@ -542,12 +542,32 @@ export class GatewayManager {
    */
   async detectStatus(name: string): Promise<GatewayStatus> {
     const pid = this.readPidFile(name)
-    const { port, host } = this.readProfilePort(name)
-    const url = `http://${host}:${port}`
+    let { port, host } = this.readProfilePort(name)
+    let url = `http://${host}:${port}`
+
+    // 容器分离部署（HERMES_GATEWAY_AUTOSTART=0 + UPSTREAM）：profile config 里的
+    // 0.0.0.0/127.0.0.1 在 web-ui 容器内连不到网关容器，必须用 getUpstream 算出的
+    // 可达地址（UPSTREAM host + 该 profile 的 port）来探测，否则会误判为 stopped，
+    // 导致依赖 "running gateway" 的接口（jobs/cron 等）全部 502。
+    if (process.env.HERMES_GATEWAY_AUTOSTART === '0' && process.env.UPSTREAM?.trim()) {
+      url = this.getUpstream(name)
+      try {
+        const u = new URL(url)
+        host = u.hostname
+        port = Number(u.port) || port
+      } catch { /* keep config port/host */ }
+    }
 
     if (pid && this.isProcessAlive(pid) && await this.checkHealth(url)) {
       this.gateways.set(name, { pid, port, host, url })
       return { profile: name, port, host, url, running: true, pid }
+    }
+
+    // AUTOSTART=0 时 pid 文件里的 PID 来自网关容器（不同 pid namespace），本容器内
+    // isProcessAlive 必然 false。此时仅凭 health 探测判定：网关可达即视为 running。
+    if (process.env.HERMES_GATEWAY_AUTOSTART === '0' && await this.checkHealth(url)) {
+      this.gateways.set(name, { pid: 0, port, host, url })
+      return { profile: name, port, host, url, running: true, pid: undefined }
     }
 
     // 未运行或端口不匹配
