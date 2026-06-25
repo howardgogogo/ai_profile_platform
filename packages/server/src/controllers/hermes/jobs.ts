@@ -99,6 +99,11 @@ async function proxyRequest(ctx: Context, upstreamPath: string, method?: string)
   }
 
   ctx.status = res.status
+  // 204 / empty responses have no body to parse — don't call res.json() or it throws.
+  if (res.status === 204 || res.headers.get('content-length') === '0') {
+    ctx.body = null
+    return
+  }
   ctx.set('Content-Type', res.headers.get('content-type') || 'application/json')
   ctx.body = await res.json()
 }
@@ -170,15 +175,13 @@ export async function update(ctx: Context) {
 }
 
 export async function remove(ctx: Context) {
-  const { deleteCronJob } = await import('../../services/hermes/hermes-cli')
-  const ok = await deleteCronJob(ctx.params.id)
-  if (!ok) {
-    ctx.status = 500
-    ctx.set('Content-Type', 'application/json')
-    ctx.body = { error: { message: 'Failed to delete cron job' } }
-    return
-  }
-  ctx.status = 204
+  // Delete via the upstream gateway (proxied with x-hermes-profile) so the
+  // job is removed from the same store the list/create endpoints read from.
+  // The previous implementation called the local `hermes cron remove` CLI,
+  // which always targeted the CLI's default profile — deleting a job shown
+  // for profile A actually deleted from profile B, so the card reappeared
+  // after refresh.
+  await proxyRequest(ctx, `/api/jobs/${ctx.params.id}`)
 }
 
 export async function pause(ctx: Context) {
