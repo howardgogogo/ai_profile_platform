@@ -606,37 +606,6 @@ function CreateCronModal({ onCreated, onClose }: { onCreated: (job: CronJob) => 
             </div>
           )}
 
-          <div className="border-t border-border-subtle pt-4">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={deliver}
-                onChange={e => setDeliver(e.target.checked)}
-                className="rounded border-border-subtle text-primary focus:ring-primary/20"
-              />
-              <span className="text-sm text-text-secondary">发送到渠道</span>
-            </label>
-            <p className="mt-1 text-xs text-text-tertiary">勾选后，Agent 的回复将发送到指定渠道</p>
-          </div>
-
-          {deliver && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-text-tertiary mb-1.5">渠道</label>
-                <ChannelSelect value={channel} onChange={setChannel} channels={availableChannels} disabled={!selectedRole} />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-text-tertiary mb-1.5">发送目标</label>
-                <input
-                  type="text"
-                  value={to}
-                  onChange={e => setTo(e.target.value)}
-                  placeholder="用户 ID 或群组 ID"
-                  className="w-full rounded-xl bg-bg-tertiary border border-border-subtle px-4 py-2.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary"
-                />
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Footer */}
