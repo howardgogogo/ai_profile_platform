@@ -73,9 +73,17 @@ downloadRoutes.get('/api/employee/download', async (ctx) => {
   }
 
   try {
+    // The path may arrive still percent-encoded (e.g. when the agent emits a
+    // markdown link whose filename is already encoded, which then gets
+    // re-encoded by the client). Decode it so stat() sees the real filename.
+    let decodedPath = filePath
+    if (decodedPath.includes('%')) {
+      try { decodedPath = decodeURIComponent(decodedPath) } catch { /* leave as-is if malformed */ }
+    }
+
     // Validate the path first
     // Support both absolute and relative paths
-    const validPath = filePath.startsWith('/') ? validatePath(filePath) : resolveHermesPath(filePath)
+    const validPath = decodedPath.startsWith('/') ? validatePath(decodedPath) : resolveHermesPath(decodedPath)
 
     // Choose provider: always use local for upload directory files
     let data: Buffer
