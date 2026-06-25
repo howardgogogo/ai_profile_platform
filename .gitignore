@@ -44,3 +44,13 @@ hermes-dependencies.md
 hermes-web-ui-source.tar.gz
 *.tar.gz
 .aider*
+
+# 本地环境与密钥
+.env
+
+# 本地部署/运行辅助脚本与笔记（不入库）
+start-container
+项目分析.txt
+
+# 与本项目无关的第三方程序
+nanominer/
