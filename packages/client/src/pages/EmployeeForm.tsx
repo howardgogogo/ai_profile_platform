@@ -405,22 +405,12 @@ export default function EmployeeForm() {
     const config = channelConfigs[channelType]
     const def = channelDefinitions[channelType]
 
-    // Field key mapping: camelCase (UI field key) -> snake_case (storage key)
-    const fieldKeyMap: Record<string, string> = {
-      clientId: 'client_id',
-      clientSecret: 'client_secret',
-      webhookEnabled: 'webhook_enabled',
-      webhookHost: 'webhook_host',
-      webhookPort: 'webhook_port',
-      webhookToken: 'webhook_token',
-      webhookSecret: 'webhook_secret',
-    }
-
+    // Channel config is stored using the same field.key (camelCase) that the
+    // definition and the form use, so read values back by field.key directly.
     const initialData: Record<string, string | boolean> = {}
     if (def?.fields) {
       for (const field of def.fields) {
-        const storedKey = fieldKeyMap[field.key] || field.key
-        const value = config?.config?.[storedKey]
+        const value = config?.config?.[field.key]
         if (field.type === 'boolean') {
           initialData[field.key] = !!value
         } else {
