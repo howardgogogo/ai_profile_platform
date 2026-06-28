@@ -1,7 +1,14 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bot, Loader2, Mail, Lock, User, ArrowRight } from 'lucide-react'
-import { login, register } from '../lib/api'
+import { login, register, fetchJSON } from '../lib/api'
+
+interface AuthStatus {
+  hasPasswordLogin?: boolean
+  hasRegistration?: boolean
+  sso?: { enabled?: boolean; beginUrl?: string }
+  localLogin?: { enabled?: boolean }
+}
 
 export default function Login() {
   const navigate = useNavigate()
@@ -11,6 +18,22 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [status, setStatus] = useState<AuthStatus | null>(null)
+
+  useEffect(() => {
+    fetchJSON<AuthStatus>('/api/auth/status')
+      .then(setStatus)
+      .catch(() => setStatus(null))
+  }, [])
+
+  const ssoEnabled = !!status?.sso?.enabled
+  const localEnabled = !!status?.localLogin?.enabled
+  // 状态未返回前默认显示本地表单，避免 SSO-only 场景下短暂空白闪烁。
+  const showLocalForm = localEnabled || !status
+
+  const beginSso = () => {
+    window.location.href = status?.sso?.beginUrl || '/api/auth/sso'
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -120,7 +143,27 @@ export default function Login() {
           <p className="text-sm text-[#8b8580]">智能协作 · 高效办公</p>
         </div>
 
+        {/* ── SSO: AI Portal 登录入口 ── */}
+        {ssoEnabled && (
+          <div className="mb-6">
+            <button
+              type="button"
+              onClick={beginSso}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold transition-all duration-200 cursor-pointer"
+              style={{
+                background: 'linear-gradient(135deg, #fb923c 0%, #f97316 50%, #ea580c 100%)',
+                color: '#fff',
+                boxShadow: '0 6px 20px rgba(249,115,22,0.25), inset 0 1px 0 rgba(255,255,255,0.2)',
+              }}
+            >
+              使用 AI Portal 登录
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         {/* ── Tabs ── */}
+        {showLocalForm && (
         <div
           className="mb-7 flex rounded-2xl p-1.5"
           style={{
@@ -163,6 +206,7 @@ export default function Login() {
             </button>
           ))}
         </div>
+        )}
 
         {/* ── Error ── */}
         {error && (
@@ -185,6 +229,7 @@ export default function Login() {
         )}
 
         {/* ── Form ── */}
+        {showLocalForm && (
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Username */}
           <div>
@@ -346,6 +391,7 @@ export default function Login() {
             )}
           </button>
         </form>
+        )}
 
         {/* ── Footer ── */}
         <p className="mt-6 text-center text-xs" style={{ color: '#8b8580' }}>

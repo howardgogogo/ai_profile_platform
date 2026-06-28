@@ -44,6 +44,37 @@ export const config = {
     url: process.env.LDAP_URL || 'ldap://10.192.67.83:389',
     upnDomain: process.env.LDAP_UPN_DOMAIN || 'beacn.hkbea.com',
   },
+  /**
+   * SSO configuration — 对接外部 AI Portal 的单点登录。
+   * 协议待定，先预留接入点；SSO_ENABLED=true 时前端只显示 Portal 登录入口，
+   * 本地用户名/密码登录默认关闭（见 localLogin.enabled）。
+   *
+   * 部署形态：本站与 Hermes agent 容器在同一 docker network，UPSTREAM 用服务名。
+   * Portal 回调地址需在部署时通过 SSO_CALLBACK_URL 指向本站可达入口。
+   */
+  sso: {
+    enabled: process.env.SSO_ENABLED === 'true',
+    /** Portal 基址（跳转登录 / 校验 ticket 用） */
+    portalUrl: process.env.SSO_PORTAL_URL || '',
+    /** OAuth 类接入：本站 client id / secret */
+    clientId: process.env.SSO_CLIENT_ID || '',
+    clientSecret: process.env.SSO_CLIENT_SECRET || '',
+    /** Portal 登录后回跳本站的地址，如 https://hermes-web.example.com/api/auth/sso/callback */
+    callbackUrl: process.env.SSO_CALLBACK_URL || '',
+    /**
+     * 对接方式：'callback' = OAuth 授权码回调（默认预留）；
+     * 'proxy' = 本站受 Portal 网关保护，靠信任头透传已登录身份。
+     * 协议定下后据此分支实现。
+     */
+    mode: (process.env.SSO_MODE || 'callback') as 'callback' | 'proxy',
+  },
+  /**
+   * 本地用户名/密码登录开关。SSO 接管后默认关闭，保留代码作后备/调试。
+   * LOCAL_LOGIN_ENABLED=true 可临时重新开启。
+   */
+  localLogin: {
+    enabled: process.env.LOCAL_LOGIN_ENABLED === 'true',
+  },
   /** Admin user list loaded from ~/.hermes-web-ui/roles.json */
   adminList: loadAdminList(),
 }
