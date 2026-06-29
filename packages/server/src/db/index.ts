@@ -35,6 +35,10 @@ export function getDb(): DatabaseSync | null {
     // Use WAL mode for better concurrency and WSL compatibility
     if (isDev) {
       _db.exec('PRAGMA journal_mode=DELETE')
+      // dev 模式下也开启 busy_timeout：journal_mode=DELETE 时写操作取独占锁，
+      // 与 chat-run-socket 的并发写（同步消息/更新统计）冲突会直接抛 SQLITE_BUSY，
+      // 导致删除会话等偶发 500。设 5s 让写操作自动重试而非立即失败。
+      _db.exec('PRAGMA busy_timeout=5000')
     } else {
       _db.exec('PRAGMA journal_mode=WAL')
       _db.exec('PRAGMA synchronous=NORMAL')

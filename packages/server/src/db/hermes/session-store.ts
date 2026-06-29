@@ -199,8 +199,22 @@ export function updateSession(id: string, data: Partial<Omit<HermesSessionRow, '
 export function deleteSession(id: string): boolean {
   if (!isSqliteAvailable()) return false
   const db = getDb()!
-  db.prepare(`DELETE FROM ${MESSAGES_TABLE} WHERE session_id = ?`).run(id)
-  const result = db.prepare(`DELETE FROM ${SESSIONS_TABLE} WHERE id = ?`).run(id)
+  // 删除消息与会话行。即使会话行已不存在（重复删除 / 已被清理），只要消息清理成功
+  // 就视为删除完成——避免「卡片点了一次但请求重试/连点」时第二次返回 false 触发 500。
+  // busy_timeout 已在 getDb 中设置，这里再兜底一次重试，应对极端锁竞争。
+  const runWithRetry = (sql: string, param: string) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return db.prepare(sql).run(param)
+      } catch (err: any) {
+        const busy = err?.code === 'SQLITE_BUSY' || /busy/i.test(err?.message || '')
+        if (!busy || attempt === 2) throw err
+      }
+    }
+    return { changes: 0 }
+  }
+  runWithRetry(`DELETE FROM ${MESSAGES_TABLE} WHERE session_id = ?`, id)
+  const result = runWithRetry(`DELETE FROM ${SESSIONS_TABLE} WHERE id = ?`, id)
   return result.changes > 0
 }
 

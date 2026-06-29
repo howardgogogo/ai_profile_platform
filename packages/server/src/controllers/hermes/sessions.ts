@@ -293,9 +293,25 @@ export async function getHermesSession(ctx: any) {
 }
 
 export async function remove(ctx: any) {
+  const sessionId = ctx.params.id
   if (useLocalSessionStore()) {
-    const sessionId = ctx.params.id
-    const ok = localDeleteSession(sessionId)
+    try {
+      const ok = localDeleteSession(sessionId)
+      // ok=false 表示会话行不存在（重复删除 / 已被清理）。这种情况下消息也已清理，
+      // 视为删除成功返回 200，避免前端偶发 500；同时清理 usage。
+      deleteUsage(sessionId)
+      ctx.body = { ok: true, notFound: !ok }
+      return
+    } catch (err: any) {
+      logger.error(err, 'Hermes Session DB: delete session failed')
+      ctx.status = 500
+      ctx.body = { error: err?.message || 'Failed to delete session' }
+      return
+    }
+  }
+
+  try {
+    const ok = await hermesCli.deleteSession(sessionId)
     if (!ok) {
       ctx.status = 500
       ctx.body = { error: 'Failed to delete session' }
@@ -303,18 +319,11 @@ export async function remove(ctx: any) {
     }
     deleteUsage(sessionId)
     ctx.body = { ok: true }
-    return
-  }
-
-  const sessionId = ctx.params.id
-  const ok = await hermesCli.deleteSession(sessionId)
-  if (!ok) {
+  } catch (err: any) {
+    logger.error(err, 'Hermes CLI: delete session failed')
     ctx.status = 500
-    ctx.body = { error: 'Failed to delete session' }
-    return
+    ctx.body = { error: err?.message || 'Failed to delete session' }
   }
-  deleteUsage(sessionId)
-  ctx.body = { ok: true }
 }
 
 export async function batchRemove(ctx: any) {
