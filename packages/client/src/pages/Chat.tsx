@@ -23,6 +23,7 @@ import {
 import MarkdownContent from '../components/MarkdownContent'
 import { useNotifications } from '../components/NotificationProvider'
 import { useToast } from '../components/ToastProvider'
+import { MAX_INPUT_LENGTH, MAX_UPLOAD_SIZE, isBlockedUpload } from '../lib/input-limits'
 import {
   getSession,
   sendChatMessage,
@@ -354,8 +355,23 @@ export default function Chat() {
   const inputUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [error, setError] = useState('')
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  // 搜索定位命中的消息下标，短暂高亮提示用户「就是这一条」。
+  const [highlightedMsgIdx, setHighlightedMsgIdx] = useState<number | null>(null)
+  const highlightMsgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value
+    if (value.length > MAX_INPUT_LENGTH) {
+      showToast({ message: `单条消息不能超过 ${MAX_INPUT_LENGTH} 字符`, type: 'error' })
+      const trimmed = value.slice(0, MAX_INPUT_LENGTH)
+      setInput(trimmed)
+      if (inputUpdateTimerRef.current) {
+        clearTimeout(inputUpdateTimerRef.current)
+      }
+      inputUpdateTimerRef.current = setTimeout(() => {
+        setInputVersion(v => v + 1)
+      }, 150)
+      return
+    }
     // 立即更新本地状态，保持输入响应
     setInput(value)
     // 防抖处理，避免频繁触发重渲染
@@ -462,6 +478,30 @@ export default function Chat() {
     }
   }, [])
 
+  // 把流式期间累积的正文/思考一次性落成一条 assistant 消息，再清空临时状态。
+  // 用于 run.completed / 用户中止 / abort.completed 等收尾场景，确保已生成内容
+  // 不随临时状态清空而丢失。注意：setStreamingText('') 与 clearThinking() 会清空
+  // rawStreamTextRef 与 thinkingContentRef，必须在调用二者之前读取。
+  // 若已无累积内容（如重复收尾），finalText 为空，不会追加空消息。
+  const commitStreamingReply = useCallback(() => {
+    flushAnswerTyper()
+    const finalText = visibleAssistantContent(rawStreamTextRef.current, { streaming: false })
+    const finalReasoning = thinkingContentRef.current || ''
+    if (finalText.trim().length > 0 || finalReasoning.trim().length > 0) {
+      const localMsg: ChatHistoryMessage = {
+        role: 'assistant',
+        content: finalText,
+        displayContent: finalText,
+        reasoning: finalReasoning || null,
+        timestamp: new Date().toISOString(),
+      }
+      setMessages(prev => [...prev, localMsg])
+    }
+    setStreamingText('')
+    clearThinking()
+    setTransientToolName('')
+  }, [])
+
   // 一次性补齐剩余文本并停止定时器：最终回答开始 / 结束时调用
   const flushThinkingTyper = useCallback(() => {
     setThinkingTyping(false)
@@ -529,7 +569,7 @@ export default function Chat() {
   const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState(false)
   const employeeDropdownRef = useRef<HTMLDivElement>(null)
   const historyListRef = useRef<HTMLDivElement>(null)
-  const [, setSearching] = useState(false)
+  const [searching, setSearching] = useState(false)
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<string | null>(null)
   const [deletingSession, setDeletingSession] = useState(false)
@@ -540,6 +580,23 @@ export default function Chat() {
   const activeSessionKeyRef = useRef<string | null>(null)
   const slashMenuRef = useRef<HTMLDivElement>(null)
   const historyRequestIdRef = useRef(0)
+  // 切换会话时自增的请求序号：用于丢弃被更新一次切换覆盖掉的旧 loadSession 异步结果，
+  // 避免「快速连点不同对话卡片」时旧的 getSession 晚返回，把当前会话内容覆盖成旧会话
+  // 消息、甚至因报错走到 setMessages([]) 把对话框清成一片空白。
+  const loadSessionRequestIdRef = useRef(0)
+  // 标记「刚由 startNewSession 本地生成、尚未持久化」的会话 key。这类会话在发出第一条
+  // 消息前 DB 里不存在，loadSession 拉详情会 404——这是预期行为（显示空对话区），不应
+  // 当作「幽灵卡片」清掉或弹「该对话已不存在」。发送首条消息后该 key 会写入 DB，从这里移除。
+  const freshlyCreatedSessionKeysRef = useRef<Set<string>>(new Set())
+  // 标记「刚被用户删除」的会话 key。删除后若有针对该 key 的 in-flight loadSession
+  // 晚返回 404，不应弹「该对话已不存在」——删除是用户主动操作，confirmDeleteSession
+  // 已负责刷新列表与清空选中态，这里静默丢弃即可。
+  const recentlyDeletedSessionKeysRef = useRef<Set<string>>(new Set())
+  // 标记「用户已主动切到历史列表视图」（点击移动/平板端「历史」按钮）。
+  // effect 870 会在 searchParams 无 session 时自动重选最近会话——单栏布局下这会把
+  // 「历史」按钮的切换效果吃掉（切过去又被自动弹回对话框）。置位后自动重选跳过，
+  // 直到用户再次点选某条会话（loadSession 时清除）。
+  const viewingHistoryRef = useRef(false)
 
   const loadEmployees = useCallback(async () => {
     try {
@@ -562,6 +619,9 @@ export default function Chat() {
   }, [])
 
   const scrollRafRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null)
+  // 点击「搜索结果」对话卡片后，记录搜索关键词；消息加载完成后用它定位到第一条
+  // 出现该关键词的消息，而不是滚动到底部。加载完成后即清空，仅对本次加载生效。
+  const pendingSearchScrollRef = useRef<string | null>(null)
   const scrollToBottom = useCallback(() => {
     // 用 rAF 合并同一帧内的多次滚动请求，避免流式高频更新时卡顿。
     if (scrollRafRef.current) return
@@ -570,6 +630,87 @@ export default function Chat() {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     })
   }, [])
+
+  // 滚动到第一条包含关键词的消息。命中时把该消息滚到可视区顶部并稍作偏移，
+  // 便于看到上下文；未命中则回退到底部。messages 为本次渲染的最新列表。
+  const scrollToKeyword = useCallback((keyword: string, msgs: typeof messages) => {
+    const q = keyword.trim().toLowerCase()
+    if (!q) {
+      scrollToBottom()
+      return
+    }
+    const idx = msgs.findIndex(m =>
+      normalizeSearchText(m.displayContent ?? m.content).includes(q),
+    )
+    if (idx < 0) {
+      scrollToBottom()
+      return
+    }
+    if (scrollRafRef.current) {
+      cancelAnimationFrame(scrollRafRef.current)
+      scrollRafRef.current = null
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      const el = document.querySelector<HTMLElement>(`[data-message-index="${idx}"]`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        // 短暂高亮命中的消息，让用户一眼看到「就是这一条」
+        setHighlightedMsgIdx(idx)
+        if (highlightMsgTimerRef.current) clearTimeout(highlightMsgTimerRef.current)
+        highlightMsgTimerRef.current = setTimeout(() => setHighlightedMsgIdx(null), 2500)
+      } else {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      }
+    })
+  }, [scrollToBottom])
+
+  // 搜索关键词过滤后的可见对话数量。复用列表渲染同一套过滤管线
+  // （排除进行中的会话 + 员工筛选 + 关键词匹配），用于判断「搜索无结果」。
+  const searchResultCount = useMemo(() => {
+    if (searchQuery.trim() === '') return 1 // 非搜索态视为有结果，不清右侧
+    const itemsById = new Map<string, EarlierItem>()
+    sessions.forEach(s => {
+      itemsById.set(s.key, {
+        id: s.key, preview: s.preview, title: s.title,
+        updated_at: s.updated_at, isSession: true, sessionData: s,
+      })
+    })
+    conversations.forEach(conv => {
+      const existing = itemsById.get(conv.id)
+      if (existing) {
+        itemsById.set(conv.id, { ...existing, convData: conv })
+      } else {
+        itemsById.set(conv.id, {
+          id: conv.id, preview: conv.snippet || conv.preview, title: conv.title,
+          updated_at: conv.last_active ? new Date(conv.last_active * 1000).toISOString() : null,
+          isSession: false, convData: conv,
+        })
+      }
+    })
+    return Array.from(itemsById.values())
+      .filter(item => !isWorkingItem(item, workingSessions))
+      .filter(item => isItemForEmployee(item, employeeFilter))
+      .filter(item => itemMatchesSearch(item, searchQuery))
+      .length
+  }, [searchQuery, sessions, conversations, workingSessions, employeeFilter])
+
+  // 搜索过滤不出任何对话历史时，清空右侧内容区——避免右侧仍显示上一次加载的会话，
+  // 与「列表已无匹配项」的状态不一致。清空搜索后不会自动恢复，需重新点击对话卡片。
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (q !== '' && searchResultCount === 0 && !loadingHistory && !sessionsLoading && !searching) {
+      if (activeSessionKeyRef.current) {
+        activeSessionKeyRef.current = null
+        setActiveSessionKey(null)
+        setMessages([])
+        setSearchParams({})
+        clearThinking()
+        setStreamingText('')
+        setSending(false)
+      }
+    }
+  }, [searchQuery, searchResultCount, loadingHistory, sessionsLoading, searching])
 
   // Load sessions
   const loadSessions = useCallback(async () => {
@@ -587,6 +728,22 @@ export default function Chat() {
       setSessions([])
     } finally {
       setSessionsLoading(false)
+    }
+  }, [])
+
+  // 静默刷新会话列表：不触发 sessionsLoading（避免列表闪 loading 态），用于对话结束后
+  // 更新卡片 preview / last_active，让新对话卡片显示首条消息摘要。
+  const refreshSessionsSilently = useCallback(async () => {
+    try {
+      const result = await listSessions()
+      const sorted = [...result].sort((a, b) => {
+        const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0
+        const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0
+        return bTime - aTime
+      })
+      setSessions(sorted)
+    } catch {
+      /* 静默失败，不影响对话本身 */
     }
   }, [])
 
@@ -627,8 +784,16 @@ export default function Chat() {
   }, [])
 
   useEffect(() => {
-    scrollToBottom()
-  }, [messages, scrollToBottom])
+    // 若是点击搜索结果卡片进入的会话，优先定位到第一条出现关键词的消息；
+    // 否则回退到底部。keyword 仅本次加载生效，消费后即清空。
+    const keyword = pendingSearchScrollRef.current
+    if (keyword) {
+      pendingSearchScrollRef.current = null
+      scrollToKeyword(keyword, messages)
+    } else {
+      scrollToBottom()
+    }
+  }, [messages, scrollToBottom, scrollToKeyword])
 
   // 流式输出（思考气泡逐字 / 正文逐字）期间持续滚动到底部，避免新内容被输入框遮住。
   // messages 不变，所以上面的 effect 不会触发；这里单独监听流式 state。
@@ -639,6 +804,13 @@ export default function Chat() {
       scrollToBottom()
     }
   }, [displayedAnswer, displayedThinking, thinkingContent, scrollToBottom])
+
+  // 卸载时清理搜索定位高亮定时器，避免 setState on unmounted
+  useEffect(() => {
+    return () => {
+      if (highlightMsgTimerRef.current) clearTimeout(highlightMsgTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     loadEmployeesCatalog()
@@ -733,8 +905,23 @@ export default function Chat() {
       }
       loadSession(sessionKey)
     } else if (!loadingHistory && conversations.length > 0) {
-      // Auto-select the most recent conversation if no session specified
-      const sorted = [...conversations].sort((a, b) => b.last_active - a.last_active)
+      // Auto-select the most recent conversation if no session specified.
+      // 但搜索态下不自动选中：搜索无结果时右侧应保持清空（见 searchResultCount effect），
+      // 搜索有结果时也不应无视关键词去自动选最近一条。读取当前渲染的 searchQuery 即可，
+      // 无需加入依赖（本工程未启用 exhaustive-deps；此处随 searchParams 变化重新运行时
+      // 拿到的就是最新值）。
+      if (searchQuery.trim() !== '') return
+      // 用户主动切到历史列表视图（移动/平板端「历史」按钮）：不自动重选，
+      // 否则单栏布局下刚切过去就被弹回最近一条会话的对话框。
+      if (viewingHistoryRef.current) return
+      // 过滤掉「刚被用户删除」的会话：confirmDeleteSession 清空选中态时调用
+      // setSearchParams({})，该 router 状态更新可能与 React 的 setLoadingHistory
+      // 不在同一 batch，导致本 effect 在 loadingHistory 仍为旧值 false、conversations
+      // 仍残留被删会话时先触发，把刚删掉的会话又自动选中——右侧绑定到不存在的会话，
+      // 显示空对话区而非清空。过滤后删除最后一张卡片时不再重选，右侧保持清空。
+      const sorted = [...conversations]
+        .filter(c => !recentlyDeletedSessionKeysRef.current.has(c.id))
+        .sort((a, b) => b.last_active - a.last_active)
       if (sorted.length > 0) {
         const mostRecent = sorted[0]
         setSearchParams({ session: mostRecent.id })
@@ -788,9 +975,12 @@ export default function Chat() {
       } else {
         setConversations(data.sessions)
         setHistoryOffset(data.sessions.length)
-        // Auto-select first conversation when not appending and employeeFilter is set
-        if (data.sessions.length > 0 && employeeFilter) {
-          const firstSession = data.sessions[0]
+        // Auto-select first conversation when not appending and employeeFilter is set.
+        // 但若 URL 已带 session（如刚通过「新建对话」选定了新会话），不要覆盖用户的选中，
+        // 否则新建对话的卡片会被自动跳到该员工最近的一条历史会话上。
+        if (data.sessions.length > 0 && employeeFilter && !searchParams.get('session')) {
+          const firstSession = data.sessions.find(s => !recentlyDeletedSessionKeysRef.current.has(s.id)) || data.sessions[0]
+          if (recentlyDeletedSessionKeysRef.current.has(firstSession.id)) return
           setSearchParams({ session: firstSession.id })
           loadSession(firstSession.id)
         }
@@ -844,6 +1034,8 @@ export default function Chat() {
   }
 
   const handleContinueChat = (conversation: ConversationItem) => {
+    // 从搜索结果点击进入：记录关键词，加载后定位到首次出现位置
+    pendingSearchScrollRef.current = searchQuery.trim() || null
     setSearchParams({ session: conversation.id })
     loadSession(conversation.id)
   }
@@ -866,7 +1058,34 @@ export default function Chat() {
     return PRESET_EMPLOYEES.find(e => e.id === employeeId) || { name: employeeId, emoji: '🤖' }
   }
 
+  // 把「点击后 404 / 不存在」的幽灵会话卡片从 sessions 与 conversations 两份列表里
+  // 一并移除。这类卡片通常是建会话时前端插入的占位项，但会话最终未持久化（未发消息
+  // 或同步失败），导致列表里残留一条永远加载不出来的卡片。
+  const removeStaleSessionCard = useCallback((key: string) => {
+    setSessions(prev => prev.filter(s => s.key !== key))
+    setConversations(prev => prev.filter(c => c.id !== key))
+    // 若当前选中的正是这条幽灵会话，清空选中态
+    if (activeSessionKeyRef.current === key) {
+      activeSessionKeyRef.current = null
+      setActiveSessionKey(null)
+      setSearchParams({})
+    }
+  }, [])
+
   const loadSession = async (key: string) => {
+    // 刚被用户删除的会话：不重新选中、不加载消息，保持删除后的清空状态。
+    // 删除清空后，effect 870 / fetchHistory 自动选中可能因 searchParams 竞态再次
+    // 调用 loadSession(已删除 key)；若放行，loadSession 会在 404 判断之前就把
+    // activeSessionKey 重新设成该 key，右侧又被绑回已删除会话（显示空对话区，
+    // 甚至被 run.completed 的异步 loadSessionMessages 灌回旧消息）。这里直接拦截。
+    if (recentlyDeletedSessionKeysRef.current.has(key)) {
+      return
+    }
+    // 选中某条会话即退出「历史列表视图」，恢复后续自动重选能力。
+    viewingHistoryRef.current = false
+    // 每次切换自增序号，await 之后若序号已变说明用户又切到了别的会话，
+    // 本次的 setMessages / setChatLoading 全部丢弃，防止旧结果覆盖当前会话。
+    const requestId = ++loadSessionRequestIdRef.current
     // Clear all streaming state when switching sessions to prevent stale thinking bubble
     clearThinking()
     setStreamingText('')
@@ -890,22 +1109,54 @@ export default function Chat() {
       // Messages are stored in Hermes sessions, not employee sessions API
       try {
         const detail = await getSession(key)
+        if (requestId !== loadSessionRequestIdRef.current) return // 已被更新的切换覆盖，丢弃
+        // 会话已落库，不再是「新建未持久化」状态
+        freshlyCreatedSessionKeysRef.current.delete(key)
         setMessages(visibleSessionMessages(detail.messages || []))
       } catch (err: any) {
-        console.error('Failed to load employee session:', err)
-        setMessages([])
+        if (requestId !== loadSessionRequestIdRef.current) return
+        const is404 = /not found|404/i.test(err?.message || '')
+        if (is404 && freshlyCreatedSessionKeysRef.current.has(key)) {
+          // 新建会话尚未发首条消息、DB 里不存在 → 预期的空对话区，不清卡片、不弹提示。
+          setMessages([])
+        } else if (is404 && recentlyDeletedSessionKeysRef.current.has(key)) {
+          // 该会话刚被用户删除：in-flight loadSession 晚返回的 404，静默丢弃，不弹提示。
+          // 列表清理由 confirmDeleteSession 负责。
+          setMessages([])
+        } else if (is404) {
+          // 真正的幽灵卡片（已删除但列表残留）：清掉并提示，避免反复 404。
+          removeStaleSessionCard(key)
+          showToast({ message: '该对话已不存在', type: 'warning' })
+          setMessages([])
+        } else {
+          console.error('Failed to load employee session:', err)
+          setMessages([])
+        }
       }
     } else {
       // Load from OpenClaw sessions API
       try {
         const detail = await getSession(key)
+        if (requestId !== loadSessionRequestIdRef.current) return
         setMessages(visibleSessionMessages(detail.messages || []))
       } catch (err: any) {
-        setMessages([])
-        setError(err?.message || '加载会话失败')
+        if (requestId !== loadSessionRequestIdRef.current) return
+        const is404 = /not found|404/i.test(err?.message || '')
+        if (is404 && recentlyDeletedSessionKeysRef.current.has(key)) {
+          // 刚被用户删除的会话：静默丢弃，不弹提示。
+          setMessages([])
+        } else if (is404) {
+          removeStaleSessionCard(key)
+          showToast({ message: '该对话已不存在', type: 'warning' })
+          setMessages([])
+        }
+        if (!is404) {
+          setError(err?.message || '加载会话失败')
+        }
       }
     }
 
+    if (requestId !== loadSessionRequestIdRef.current) return
     setChatLoading(false)
   }
 
@@ -923,6 +1174,8 @@ export default function Chat() {
 
   const startNewSession = (employeeId: string) => {
     const key = `agent:${employeeId}:session-${Date.now()}`
+    // 标记为「新建未持久化」：loadSession 404 时按空会话处理，而非清卡片/弹提示。
+    freshlyCreatedSessionKeysRef.current.add(key)
     activeSessionKeyRef.current = key
     // Revoke blob URLs before clearing pendingFiles to prevent ERR_FILE_NOT_FOUND
     pendingFiles.forEach(pf => {
@@ -947,9 +1200,18 @@ export default function Chat() {
   const confirmDeleteSession = async () => {
     if (!deleteSessionTarget) return
     setDeletingSession(true)
+    // 标记为「刚删除」：若有针对该 key 的 in-flight loadSession 晚返回 404，静默丢弃，
+    // 不弹「该对话已不存在」。一段时间后移除，避免集合无限增长。
+    const deletedKey = deleteSessionTarget
+    recentlyDeletedSessionKeysRef.current.add(deletedKey)
+    setTimeout(() => recentlyDeletedSessionKeysRef.current.delete(deletedKey), 10000)
     try {
       await deleteSession(deleteSessionTarget)
+      // 卡片列表由两份数据合并显示：sessions（loadSessions）与 conversations（fetchHistory）。
+      // 只刷新 sessions 的话，被删的会话仍留在 conversations 里，卡片不会消失——表现为
+      // 「删除没成功」。两份都刷新才能确保卡片立即移除。
       loadSessions()
+      fetchHistory(employeeFilter || undefined)
       if (activeSessionKeyRef.current === deleteSessionTarget) {
         setMessages([])
         setSearchParams({})
@@ -989,7 +1251,20 @@ export default function Chat() {
   }
 
   const addFiles = (files: File[]) => {
-    const newPending: PendingFile[] = files.map(file => {
+    const accepted: File[] = []
+    for (const file of files) {
+      if (isBlockedUpload(file.name)) {
+        showToast({ message: `禁止上传脚本/可执行文件「${file.name}」`, type: 'error' })
+        continue
+      }
+      if (file.size > MAX_UPLOAD_SIZE) {
+        showToast({ message: `文件「${file.name}」超过 ${Math.floor(MAX_UPLOAD_SIZE / 1024 / 1024)}MB 限制`, type: 'error' })
+        continue
+      }
+      accepted.push(file)
+    }
+    if (accepted.length === 0) return
+    const newPending: PendingFile[] = accepted.map(file => {
       const isImg = isImageFile(file)
       const pf: PendingFile = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -1039,9 +1314,9 @@ export default function Chat() {
     // running the cleanup in the background and will emit `abort.completed`
     // once messages are synced; that handler refreshes the message list.
     if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
-    setStreamingText('')
-    clearThinking()
-    setTransientToolName('')
+    // 中止前先把已生成的正文/思考落成一条 assistant 消息，再清空临时状态，
+    // 否则流式期间只存在于 rawStreamTextRef / thinkingContentRef 的内容会丢失。
+    commitStreamingReply()
     setSending(false)
     sseCompletedRef.current = true
     setWorkingSessions(prev => {
@@ -1120,6 +1395,9 @@ export default function Chat() {
 
   const sseCompletedRef = useRef(false)
   const sseFinalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 一次断网期间只提示一次：offline 与 socket disconnect 可能相继触发，用它去重。
+  // 网络恢复（online）后重置，允许下次断网再次提示。
+  const networkErrorShownRef = useRef(false)
   // 记录每个会话本轮发送前的可见 assistant 消息数，供 run.completed 判断服务端
   // 是否已持久化新回复（避免把尚未落库的回复用旧列表覆盖掉）。
   const baselineAssistantCountRef = useRef<Map<string, number>>(new Map())
@@ -1264,36 +1542,14 @@ export default function Chat() {
 
       const currentKey = activeSessionKey || activeSessionKeyRef.current
       if (!currentKey || data.session_id !== currentKey) return
+      // 本轮 run 完成意味着会话已落库，不再是「新建未持久化」状态
+      freshlyCreatedSessionKeysRef.current.delete(currentKey)
       if (sseCompletedRef.current) return
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
-      // run 结束：先把正文打字机一次性补齐。
-      flushAnswerTyper()
 
-      // 兜底：流式期间的 assistant 回复只存在于 streamingText / thinkingContent
-      // 临时状态里，并未写入 messages。若直接清空再依赖 loadSessionMessages 重新
-      // 拉取，一旦服务端尚未持久化新回复（或拉取失败），就会把刚显示的回复和思考
-      // 一起清掉——表现为「思考闪一下就没、回复全消失」。这里先把本地累积落成一条
-      // assistant 消息追加进 messages，再清临时状态，确保内容不丢。
-      // 注意：setStreamingText('') / clearThinking() 会清空 rawStreamTextRef 与
-      // thinkingContentRef，必须在调用二者之前读取。
-      const finalText = visibleAssistantContent(rawStreamTextRef.current, { streaming: false })
-      const finalReasoning = thinkingContentRef.current || ''
-      const hasLocalReply = finalText.trim().length > 0 || finalReasoning.trim().length > 0
-      if (hasLocalReply) {
-        const localMsg: ChatHistoryMessage = {
-          role: 'assistant',
-          content: finalText,
-          displayContent: finalText,
-          reasoning: finalReasoning || null,
-          timestamp: new Date().toISOString(),
-        }
-        setMessages(prev => [...prev, localMsg])
-      }
-
-      // 本地兜底已展示完整回复，立即结束流式 UI。
-      setStreamingText('')
-      clearThinking()
-      setTransientToolName('')
+      // 把流式期间累积的正文/思考落成一条 assistant 消息并清空临时状态，
+      // 确保服务端尚未持久化时本地仍保留已生成内容。
+      commitStreamingReply()
       setSending(false)
       sseCompletedRef.current = true
 
@@ -1302,11 +1558,17 @@ export default function Chat() {
       // 版本；否则保留本地兜底，等下次进入会话时自然刷新，避免回复丢失。
       const baseline = baselineAssistantCountRef.current.get(currentKey) ?? 0
       loadSessionMessages(currentKey).then((messages) => {
+        // 期间用户可能已删除该会话：丢弃晚到的权威列表，避免把旧消息灌回已清空的右侧。
+        if (recentlyDeletedSessionKeysRef.current.has(currentKey)) return
         const serverAssistantCount = messages.filter(msg => msg.role === 'assistant').length
         if (serverAssistantCount > baseline) {
           setMessages(messages)
         }
       }).catch(() => { /* 保留本地兜底 */ })
+
+      // 对话结束后静默刷新会话列表，让卡片显示首条消息摘要（preview）和最新时间，
+      // 否则新建对话的卡片 preview 一直为空、停在占位状态。
+      refreshSessionsSilently()
     }
 
     const handleRunError = (data: any) => {
@@ -1371,13 +1633,49 @@ export default function Chat() {
       })
 
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
-      setStreamingText('')
-      clearThinking()
-      setTransientToolName('')
+      // 若 handleStop 尚未落地（如服务端主动中止），这里兜底把已生成内容落成消息；
+      // 若 handleStop 已收尾，rawStreamTextRef 已空，此调用为空操作，不会重复追加。
+      commitStreamingReply()
       setSending(false)
       sseCompletedRef.current = true
 
-      loadSessionMessages(currentKey).then(setMessages).catch(() => {})
+      // 后台用服务端权威列表校准：仅当服务端确实持久化了新回复（可见 assistant
+      // 消息数超过本轮发送前的基线）才替换本地内容；否则保留 handleStop 已落地的
+      // 本地兜底，避免中止时已生成内容被清空。
+      const baseline = baselineAssistantCountRef.current.get(currentKey) ?? 0
+      loadSessionMessages(currentKey).then((messages) => {
+        if (recentlyDeletedSessionKeysRef.current.has(currentKey)) return
+        const serverAssistantCount = messages.filter(msg => msg.role === 'assistant').length
+        if (serverAssistantCount > baseline) {
+          setMessages(messages)
+        }
+      }).catch(() => { /* 保留本地兜底 */ })
+    }
+
+    // 网络断开时提示用户。一次断网期间只提示一次：offline 事件与 socket disconnect
+    // 可能相继触发，用 networkErrorShownRef 去重，避免重复弹窗。
+    const notifyNetworkError = () => {
+      if (networkErrorShownRef.current) return
+      networkErrorShownRef.current = true
+      showToast({ message: '网络异常，请检查连接后重试', type: 'error' })
+      if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
+      commitStreamingReply()
+      setSending(false)
+      sseCompletedRef.current = true
+    }
+
+    // 浏览器 offline 事件：WiFi/网卡断开时几乎立即触发，比 socket 心跳超时
+    // （默认约 45s）快得多，是「断开 WiFi」场景的首要信号。
+    const handleOffline = () => notifyNetworkError()
+    // 网络恢复后重置标记，允许下次断网再次提示。
+    const handleOnline = () => { networkErrorShownRef.current = false }
+
+    // socket 传输层断开（ping timeout / transport close / 服务端踢下线等）作为兜底：
+    // 覆盖 WiFi 仍连但到服务端链路中断、或浏览器未触发 offline 的场景。
+    // 主动断开（切换角色 / 登出，reason === 'io client disconnect'）不提示。
+    const handleDisconnect = (reason: string) => {
+      if (reason === 'io client disconnect') return
+      notifyNetworkError()
     }
 
     socket.on('resumed', handleResumed)
@@ -1394,11 +1692,17 @@ export default function Chat() {
     socket.on('run.failed', handleRunError)
     socket.on('run.queued', handleRunQueued)
     socket.on('abort.completed', handleAbortCompleted)
+    socket.on('disconnect', handleDisconnect)
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
 
     return () => {
       if (sseFinalTimerRef.current) clearTimeout(sseFinalTimerRef.current)
       if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current)
       if (thinkingTyperRef.current) clearInterval(thinkingTyperRef.current)
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
       socket.off('resumed', handleResumed)
       socket.off('run.started', handleRunStarted)
       socket.off('message.delta', handleMessageDelta)
@@ -1413,6 +1717,7 @@ export default function Chat() {
       socket.off('run.failed', handleRunError)
       socket.off('run.queued', handleRunQueued)
       socket.off('abort.completed', handleAbortCompleted)
+      socket.off('disconnect', handleDisconnect)
     }
   }, [activeSessionKey])
 
@@ -1506,6 +1811,10 @@ export default function Chat() {
               onChange={e => {
                 const val = e.target.value
                 setSearchQuery(val)
+                // 输入非空关键词即标记「搜索中」，覆盖防抖 300ms + 后端请求在途整段，
+                // 防止右侧清空逻辑在旧数据（searchResultCount 暂为 0）上误触发。
+                // handleSearch 的 finally 负责 setSearching(false) 收尾；清空则立刻结束。
+                setSearching(val.trim() !== '')
                 if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
                 searchTimerRef.current = setTimeout(() => {
                   if (!val.trim()) {
@@ -1640,10 +1949,11 @@ export default function Chat() {
                               <Loader2 size={16} className="animate-spin text-orange-500 shrink-0 ml-2" />
                               <button
                                 onClick={() => {
+                                  pendingSearchScrollRef.current = searchQuery.trim() || null
                                   loadSession(session.key)
                                   setSearchParams({ session: session.key })
                                 }}
-                                className="flex-1 text-left p-2 pr-8"
+                                className="flex-1 min-w-0 text-left p-2 pr-8"
                               >
                                 {(() => {
                                   const employeeId = getAgentIdFromKey(session.key)
@@ -1782,10 +2092,11 @@ export default function Chat() {
                               ) : (
                                 <button
                                   onClick={() => {
+                                    pendingSearchScrollRef.current = searchQuery.trim() || null
                                     loadSession(session.key)
                                     setSearchParams({ session: session.key })
                                   }}
-                                  className="w-full text-left p-2 pr-8"
+                                  className="w-full min-w-0 text-left p-2 pr-8"
                                 >
                                   <div className="flex items-center gap-2 mb-1">
                                     {(() => {
@@ -1889,7 +2200,7 @@ export default function Chat() {
               {sessions.length === 0 && conversations.length === 0 && (
                 <div className="text-center py-8 text-xs text-text-tertiary">
                   <MessageSquare size={24} className="mx-auto mb-2 opacity-30" />
-                  暂无对话记录
+                  暂无对话记录，快去和AI员工聊天吧
                 </div>
               )}
             </>
@@ -1903,6 +2214,7 @@ export default function Chat() {
           <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2 lg:hidden">
             <button
               onClick={() => {
+                viewingHistoryRef.current = true
                 setActiveSessionKey(null)
                 setSearchParams({})
               }}
@@ -1943,7 +2255,10 @@ export default function Chat() {
                     return (
                     <div
                       key={i}
-                      className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`}
+                      data-message-index={i}
+                      className={`flex gap-3 rounded-xl transition-colors duration-500 ${
+                        msg.role === 'user' ? 'justify-end' : ''
+                      } ${highlightedMsgIdx === i ? 'ring-2 ring-primary/40 bg-primary/5' : ''}`}
                     >
                       {msg.role !== 'user' && (
                         emp?.avatar ? (
@@ -2297,10 +2612,16 @@ export default function Chat() {
                     onPaste={handlePaste}
                     placeholder={pendingFiles.length > 0 ? '添加说明（可选）...' : '输入消息，可粘贴图片，输入 / 可选命令...'}
                     rows={1}
+                    maxLength={MAX_INPUT_LENGTH}
                     className="w-full rounded-xl bg-glass backdrop-blur-sm border border-border-highlight px-4 py-2 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none max-h-32 shadow-md"
                     style={{ height: '44px' }}
                     disabled={sending}
                   />
+                  {input.length > 0 && (
+                    <span className={`pointer-events-none absolute bottom-1 right-2 text-[10px] ${input.length >= MAX_INPUT_LENGTH ? 'text-red-500 font-medium' : 'text-text-tertiary'}`}>
+                      {input.length}/{MAX_INPUT_LENGTH}
+                    </span>
+                  )}
                 </div>
                 {sending ? (
                   <button

@@ -1486,11 +1486,59 @@ export class ChatRunSocket {
     let synced = false
     if (useLocalSessionStore() && hermesId) {
       this.hermesSessionIds.delete(sessionId)
-      logger.info({ sessionId, hermesId, profile: profile || 'default' }, '[chat-run-socket][abort] syncing stopped run from Hermes')
+      // 关键：在 syncFromHermes 之前快照本次 run 在内存里累积的实质内容。
+      // syncFromHermes 末尾会调用 replaceByHermesSessionId，把 state.messages 里
+      // hermesSessionId === hermesId 的消息替换成 Hermes DB 的版本——而 Hermes 在
+      // 被中止时往往没持久化部分输出（assistant 内容为空），这会把内存里实际已生成
+      // 的正文覆盖成空值。先快照，sync 后若 DB 末尾没有实质 assistant 内容再用快照补。
+      const memSnapshot = state.messages
+        .filter(m => m.hermesSessionId === hermesId && m.role !== 'user')
+        .filter(m => m.content?.trim() || m.reasoning?.trim() || m.tool_name || m.tool_calls?.length)
+        .map(m => ({ ...m }))
+      // sync 前 DB 中 assistant/tool 消息数，用于 sync 后判断本次 run 是否真的落库
+      const dbBeforeCount = (getSessionDetail(sessionId)?.messages || [])
+        .filter(m => m.role === 'assistant' || m.role === 'tool').length
+      logger.info({ sessionId, hermesId, profile: profile || 'default', memCount: memSnapshot.length }, '[chat-run-socket][abort] syncing stopped run from Hermes')
       synced = await this.syncFromHermes(socket, sessionId, hermesId, profile, {
         maxAttempts: 10,
         delayMs: 1000,
       })
+      // 用 sync 前后 DB 中 assistant/tool 消息数的变化判断本次 run 是否已落库。
+      // 不能用"DB 末尾 assistant 是否有内容"判断——历史轮次的 assistant 会让它恒真，
+      // 从而漏掉本次中止内容。只有 sync 没新增实质 assistant/tool（Hermes 没存或只存
+      // 空消息）且内存快照非空时，才用快照兜底落库。
+      const dbAfter = getSessionDetail(sessionId)?.messages || []
+      const dbAfterCount = dbAfter.filter(m => m.role === 'assistant' || m.role === 'tool').length
+      // sync 新增的末尾 assistant；若它有实质内容则本次 run 已正确落库，无需兜底
+      let runPersisted = dbAfterCount > dbBeforeCount
+      if (runPersisted) {
+        const lastDbAssistant = [...dbAfter].reverse().find(m => m.role === 'assistant')
+        const lastHasContent = !!lastDbAssistant &&
+          ((lastDbAssistant.content || '').trim().length > 0 || (lastDbAssistant.reasoning || '').trim().length > 0)
+        if (!lastHasContent) runPersisted = false  // Hermes 只存了空 assistant，仍需兜底
+      }
+      if (memSnapshot.length > 0 && !runPersisted) {
+        addMessages(memSnapshot.map(msg => ({
+          session_id: sessionId,
+          role: msg.role,
+          content: msg.content || '',
+          tool_call_id: msg.tool_call_id || null,
+          tool_calls: msg.tool_calls || null,
+          tool_name: msg.tool_name || null,
+          timestamp: msg.timestamp || Math.floor(Date.now() / 1000),
+          token_count: msg.token_count || null,
+          finish_reason: msg.finish_reason || 'abort',
+          reasoning: msg.reasoning || null,
+          reasoning_details: msg.reasoning_details || null,
+          reasoning_content: msg.reasoning_content || null,
+          codex_reasoning_items: msg.codex_reasoning_items || null,
+        })))
+        updateSessionStats(sessionId)
+        logger.info({ sessionId, hermesId, synced, count: memSnapshot.length }, '[chat-run-socket][abort] persisted in-memory partial reply')
+      }
+      if (!synced) {
+        this.enqueueEphemeralDelete(hermesId, profile)
+      }
     }
 
     state.isWorking = false
