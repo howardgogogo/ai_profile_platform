@@ -21,6 +21,8 @@ import {
   Search,
 } from 'lucide-react'
 import MarkdownContent from '../components/MarkdownContent'
+import FileBox from '../components/FileBox'
+import AvatarImage from '../components/AvatarImage'
 import { useNotifications } from '../components/NotificationProvider'
 import { useToast } from '../components/ToastProvider'
 import { MAX_INPUT_LENGTH, MAX_UPLOAD_SIZE, isBlockedUpload } from '../lib/input-limits'
@@ -1838,11 +1840,7 @@ export default function Chat() {
               <span className="flex items-center gap-2 truncate">
                 {employeeFilter && employeeAvatarMap[employeeFilter] ? (
                   <>
-                    {employeeAvatarMap[employeeFilter].avatar ? (
-                      <img src={employeeAvatarMap[employeeFilter].avatar} alt={employeeAvatarMap[employeeFilter].name} className="h-5 w-5 rounded-full object-cover shrink-0" />
-                    ) : (
-                      <span className="text-sm">{employeeAvatarMap[employeeFilter].emoji}</span>
-                    )}
+                    <AvatarImage avatar={employeeAvatarMap[employeeFilter].avatar} alt={employeeAvatarMap[employeeFilter].name} size={20} />
                     <span className="truncate">{employeeAvatarMap[employeeFilter].name}</span>
                   </>
                 ) : '全部员工'}
@@ -1891,11 +1889,7 @@ export default function Chat() {
                     ) : (
                       <span className="w-1" />
                     )}
-                    {emp.avatar ? (
-                      <img src={emp.avatar} alt={emp.name} className="h-5 w-5 rounded-full object-cover shrink-0" />
-                    ) : (
-                      <span className="text-sm">{emp.emoji}</span>
-                    )}
+                    <AvatarImage avatar={emp.avatar} alt={emp.name} size={20} />
                     <span className="truncate">{emp.name}</span>
                   </button>
                 ))}
@@ -1963,14 +1957,8 @@ export default function Chat() {
                                       <div className="flex items-center gap-2 mb-1">
                                         {!employeesLoaded ? (
                                           <div className="h-5 w-5 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
-                                        ) : emp?.avatar ? (
-                                          <img
-                                            src={emp.avatar}
-                                            alt={emp.name}
-                                            className="h-5 w-5 rounded-full object-cover"
-                                          />
                                         ) : (
-                                          <span className="text-xs">{emp?.emoji || '🤖'}</span>
+                                          <AvatarImage avatar={emp?.avatar} alt={emp?.name || ''} size={20} />
                                         )}
                                         {!employeesLoaded ? (
                                           <div className="h-4 w-16 bg-bg-tertiary animate-pulse rounded shrink-0" />
@@ -2102,11 +2090,7 @@ export default function Chat() {
                                     {(() => {
                                       const employeeId = getAgentIdFromKey(session.key)
                                       const emp = employeeAvatarMap[employeeId]
-                                      return emp?.avatar ? (
-                                        <img src={emp.avatar} alt={emp.name} className="h-5 w-5 rounded-full object-cover" />
-                                      ) : (
-                                        <span className="text-xs">{emp?.emoji || '🤖'}</span>
-                                      )
+                                      return <AvatarImage avatar={emp?.avatar} alt={emp?.name || ''} size={20} />
                                     })()}
                                     <span className="text-xs font-medium text-text-primary truncate">{(() => {
                                       const employeeId = getAgentIdFromKey(session.key)
@@ -2321,22 +2305,38 @@ export default function Chat() {
                                           onClick={() => window.open(`/api/employee/download?path=${encodeURIComponent(att.path)}`, '_blank')}
                                         />
                                       ) : (
-                                        <a
+                                        <FileBox
                                           key={ai}
-                                          href={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
-                                          download={att.name}
-                                          className="flex items-center gap-1.5 bg-white/10 rounded-lg px-2 py-1 hover:bg-white/20 transition-colors"
-                                        >
-                                          <FileText size={14} />
-                                          <span className="text-xs truncate max-w-[120px]">{att.name}</span>
-                                        </a>
+                                          path={att.path}
+                                          name={att.name}
+                                          compact
+                                        />
                                       )
                                     ))}
                                   </div>
                                 )}
                               </>
                             ) : (
-                              <MarkdownContent content={msg.displayContent || msg.content} />
+                              <>
+                                <MarkdownContent content={msg.displayContent || msg.content} />
+                                {msg.attachments && msg.attachments.length > 0 && (
+                                  <div className="mt-2 flex flex-col gap-2">
+                                    {msg.attachments.map((att, ai) => (
+                                      att.type === 'image' ? (
+                                        <img
+                                          key={ai}
+                                          src={`/api/employee/download?path=${encodeURIComponent(att.path)}`}
+                                          alt={att.name}
+                                          className="max-w-[240px] max-h-[240px] rounded-lg object-cover cursor-pointer"
+                                          onClick={() => window.open(`/api/employee/download?path=${encodeURIComponent(att.path)}`, '_blank')}
+                                        />
+                                      ) : (
+                                        <FileBox key={ai} path={att.path} name={att.name} />
+                                      )
+                                    ))}
+                                  </div>
+                                )}
+                              </>
                             )}
                             {msg.timestamp && (
                               <div className={`text-[10px] mt-1 ${

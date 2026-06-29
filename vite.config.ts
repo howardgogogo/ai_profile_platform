@@ -17,9 +17,15 @@ function createProxyConfig(): ProxyOptions {
         proxyReq.removeHeader('referer')
       })
       proxy.on('proxyRes', (proxyRes) => {
-        proxyRes.headers['cache-control'] = 'no-cache, no-store, must-revalidate'
-        proxyRes.headers['pragma'] = 'no-cache'
-        proxyRes.headers['expires'] = '0'
+        // 图片等静态化资源（如员工头像）允许缓存，避免每次进页面都重新下载导致
+        // 占位符先闪一下；其余 API 数据仍强制不缓存以防脏读。
+        const contentType = String(proxyRes.headers['content-type'] || '').toLowerCase()
+        const isCacheableImage = contentType.startsWith('image/')
+        if (!isCacheableImage) {
+          proxyRes.headers['cache-control'] = 'no-cache, no-store, must-revalidate'
+          proxyRes.headers['pragma'] = 'no-cache'
+          proxyRes.headers['expires'] = '0'
+        }
         proxyRes.headers['x-accel-buffering'] = 'no'
       })
     },

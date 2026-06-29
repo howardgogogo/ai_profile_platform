@@ -1,7 +1,7 @@
 import { getEmployeeMetadata, saveEmployeeMetadata, deleteEmployeeMetadata, getAvatarRelativePath, saveAvatar, syncSoulMd, EmployeeMetadata, MCPService } from '../../services/hermes/employee-service'
 import { getProfileDir } from '../../services/hermes/hermes-profile'
 import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
-import { existsSync, createReadStream, rmSync } from 'fs'
+import { existsSync, createReadStream, rmSync, statSync } from 'fs'
 import { join, resolve, normalize } from 'path'
 import { logger } from '../../services/logger'
 import { createFileProvider, isSensitivePath, isBlockedUploadName, MAX_UPLOAD_SIZE } from '../../services/hermes/file-provider'
@@ -333,6 +333,20 @@ export async function getAvatar(ctx: any) {
     }
 
     ctx.set('Content-Type', contentTypes[ext] || 'image/png')
+    // 头像是基本不变的图片资源，允许浏览器/代理缓存，避免每次进页面都重新下载
+    // （否则卡片会先显示占位符、头像晚一拍出现）。同时带 Last-Modified 供过期后 304。
+    ctx.set('Cache-Control', 'public, max-age=86400')
+    try {
+      const mtime = statSync(avatarPath).mtime
+      ctx.set('Last-Modified', mtime.toUTCString())
+      // If-Modified-Since 命中则直接 304，省去重传 body
+      const ims = ctx.get('If-Modified-Since')
+      if (ims && Date.parse(ims) >= Math.floor(mtime.getTime() / 1000) * 1000) {
+        ctx.status = 304
+        ctx.body = null
+        return
+      }
+    } catch { /* stat 失败则忽略，照常返回 body */ }
     ctx.body = createReadStream(avatarPath)
   } catch (err: any) {
     ctx.status = 500

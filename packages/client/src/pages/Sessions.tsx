@@ -3,6 +3,7 @@ import { listSessions, deleteSession, getSession, listEmployees, visibleSessionM
 import type { Session, SessionDetail } from '../lib/api'
 import { Clock, Loader2, Trash2, Eye, X, RefreshCw, MessageSquare, User, Bot } from 'lucide-react'
 import ConfirmModal from '../components/ConfirmModal'
+import AvatarImage from '../components/AvatarImage'
 
 export default function Sessions() {
   const [sessions, setSessions] = useState<Session[]>([])
@@ -26,6 +27,15 @@ export default function Sessions() {
         }
       })
       setEmployeeMap(map)
+      // 预取所有员工头像进浏览器缓存：会话卡片每张头像都是 <img src> 异步加载，
+      // 从其它页面直接进会话历史时缓存里可能还没有，导致头像明显晚于文字出现。
+      // 这里在拿到头像 URL 后用 new Image() 提前拉取，列表渲染时即可命中缓存。
+      for (const emp of Object.values(map)) {
+        if (!emp.avatar || emp.avatar.startsWith('blob:')) continue
+        const img = new Image()
+        img.decoding = 'async'
+        img.src = emp.avatar
+      }
     }).catch(() => {})
     .finally(() => setEmployeesLoaded(true))
   }, [])
@@ -113,16 +123,8 @@ export default function Sessions() {
                       {/* Employee avatar */}
                       {!employeesLoaded ? (
                         <div className="h-10 w-10 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
-                      ) : emp?.avatar ? (
-                        <img
-                          src={emp.avatar}
-                          alt={emp.name}
-                          className="h-10 w-10 rounded-full object-cover shrink-0 shadow-md"
-                        />
                       ) : (
-                        <div className="h-10 w-10 rounded-full bg-gradient-to-br from-primary/20 to-primary/5 border border-primary/20 flex items-center justify-center text-lg shrink-0">
-                          {emp?.emoji || '🤖'}
-                        </div>
+                        <AvatarImage avatar={emp?.avatar} alt={emp?.name || ''} size={40} className="shadow-md" />
                       )}
                       <div className="flex-1 min-w-0">
                         {!employeesLoaded ? (
@@ -191,17 +193,7 @@ export default function Sessions() {
                 if (!employeesLoaded) {
                   return <div className="h-8 w-8 rounded-full bg-bg-tertiary animate-pulse shrink-0" />
                 }
-                return emp?.avatar ? (
-                  <img
-                    src={emp.avatar}
-                    alt={emp.name}
-                    className="h-8 w-8 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center text-sm shrink-0">
-                    {emp?.emoji || '🤖'}
-                  </div>
-                )
+                return <AvatarImage avatar={emp?.avatar} alt={emp?.name || ''} size={32} />
               })()}
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-text-primary truncate">

@@ -198,6 +198,20 @@ export default function AIStaffCarousel({
 
   const currentEmployee = employees[currentIndex]
 
+  // 预加载所有员工头像：切换员工时文字是内存里现成的、同步渲染，
+  // 而头像是 <img src> 异步网络加载，首次切到未加载过的头像会明显晚一拍。
+  // 这里在员工列表就绪后用 new Image() 提前把头像拉进浏览器缓存，
+  // 切换时即可命中缓存、零延迟显示。
+  useEffect(() => {
+    for (const emp of employees) {
+      const url = emp.avatar
+      if (!url || url.startsWith('blob:')) continue
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = url
+    }
+  }, [employees])
+
   return (
     <div className="w-full h-full">
       {/* Main Card - Glass style consistent with sidebar */}
@@ -257,6 +271,7 @@ export default function AIStaffCarousel({
                   <img
                     src={currentEmployee.avatar}
                     alt={currentEmployee.name}
+                    decoding="async"
                     className="h-full w-full object-cover"
                   />
                 ) : (
