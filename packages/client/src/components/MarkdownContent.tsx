@@ -2,6 +2,25 @@ import React, { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy } from 'lucide-react'
+import FileBox from './FileBox'
+
+/** 已知可下载的文档/媒体扩展名（小写、不含点）。命中时链接渲染为 FileBox。 */
+const DOWNLOADABLE_EXTS = new Set([
+  'ppt', 'pptx', 'doc', 'docx', 'pdf', 'xls', 'xlsx', 'csv',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp',
+  'zip', 'gz', 'tar', 'rar', '7z',
+  'md', 'txt', 'rtf', 'json', 'yaml', 'yml',
+  'mp3', 'wav', 'mp4', 'webm',
+])
+
+/** 判断 href 是否为本地文件路径（绝对路径 + 已知扩展名或已知根目录）。 */
+function isLocalFilePath(href: string): boolean {
+  if (!href.startsWith('/') || href.startsWith('/api/') || href.startsWith('/socket.io')) return false
+  const clean = href.split('?')[0].split('#')[0]
+  const ext = clean.slice(clean.lastIndexOf('.') + 1).toLowerCase()
+  if (ext && DOWNLOADABLE_EXTS.has(ext)) return true
+  return /^\/(tmp|root|home|etc|var|usr)\//.test(href) && /\.\w{1,10}$/.test(clean)
+}
 
 function CodeBlock({ className, children }: { className?: string; children: React.ReactNode }) {
   const [copied, setCopied] = useState(false)
@@ -90,18 +109,15 @@ const MarkdownContent = React.memo(function MarkdownContent({ content, className
           thead({ children }) { return <thead className="bg-dark-bg/50">{children}</thead> },
           th({ children }) { return <th className="px-3 py-1.5 text-left font-medium text-dark-text-secondary border-b border-dark-border">{children}</th> },
           td({ children }) { return <td className="px-3 py-1.5 border-b border-dark-border/50">{children}</td> },
-          // Links — convert local file paths to download API URLs
+          // Links — local file paths render as a downloadable FileBox (icon + name + type);
+          // other links stay plain hyperlinks. 显示名只取 basename，不带路径。
           a({ href, children }) {
-            let resolved = href
-            if (href && href.startsWith('/') && !href.startsWith('/api/') && !href.startsWith('/socket.io')) {
-              // Check if it looks like a file path (has extension or is under known dirs)
-              const looksLikeFile = /\.\w{1,10}$/.test(href) || /^\/(tmp|root|home|etc|var|usr)\//.test(href)
-              if (looksLikeFile) {
-                resolved = `/api/employee/download?path=${encodeURIComponent(href)}`
-              }
+            if (href && isLocalFilePath(href)) {
+              const name = href.split('?')[0].split('#')[0].split('/').pop() || href
+              return <FileBox path={href} name={name} className="my-2 max-w-sm" />
             }
             return (
-              <a href={resolved} target="_blank" rel="noreferrer" className="text-accent-blue hover:underline">
+              <a href={href} target="_blank" rel="noreferrer" className="text-accent-blue hover:underline">
                 {children}
               </a>
             )
