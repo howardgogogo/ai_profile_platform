@@ -2,7 +2,7 @@ import type { Context } from 'koa'
 import { readdir, stat, readFile } from 'fs/promises'
 import { join } from 'path'
 import { existsSync } from 'fs'
-import { getActiveProfileDir } from '../../services/hermes/hermes-profile'
+import { getActiveProfileDir, getActiveProfileName } from '../../services/hermes/hermes-profile'
 
 const SYNTHETIC_RUN_FILE = '__scheduler_metadata__.md'
 
@@ -27,6 +27,13 @@ export interface RunEntry {
   runCount?: number
   status?: string | null
   error?: string | null
+  // 任务元数据（从 jobs.json 关联填充，供运行历史表格展示，避免前端跨 profile 关联失败）
+  jobName?: string | null
+  profile?: string | null
+  channel?: string | null
+  // 推送状态：仅非本地渠道有值。'ok'=已推送，'error'=推送失败，null=无渠道/未知
+  deliveryStatus?: 'ok' | 'error' | null
+  deliveryError?: string | null
 }
 
 export interface RunDetail {
@@ -183,9 +190,41 @@ function buildSyntheticContent(job: CronJobMetadata, runTime: string): string {
 export async function listRuns(ctx: Context) {
   const jobId = ctx.query.jobId as string | undefined
   const cronOutput = getCronOutputDir()
+  const profileName = getActiveProfileName()
 
   try {
     const runs: RunEntry[] = []
+
+    // jobId → job 元数据映射，用于填充运行历史表格的任务名/渠道/推送状态列。
+    const jobs = await readCronJobs()
+    const jobMetaById = new Map<string, { name: string | null; deliver: string | null; lastStatus: string | null; lastDeliveryError: string | null }>()
+    for (const job of jobs) {
+      const id = getJobId(job)
+      if (id) jobMetaById.set(id, {
+        name: stringOrNull(job.name),
+        deliver: stringOrNull(job.deliver),
+        lastStatus: stringOrNull(job.last_status),
+        lastDeliveryError: stringOrNull(job.last_delivery_error),
+      })
+    }
+    const metaFor = (id: string) => {
+      const m = jobMetaById.get(id)
+      const channel = m && m.deliver && m.deliver !== 'local' ? m.deliver : null
+      // 推送状态仅对非本地渠道有意义。last_delivery_error 有值即推送失败；
+      // 无值且 last_status=ok 视为已推送；其余（无渠道 / 状态未知）为 null。
+      let deliveryStatus: 'ok' | 'error' | null = null
+      if (channel) {
+        if (m?.lastDeliveryError) deliveryStatus = 'error'
+        else if (m?.lastStatus && /^(ok|success|succeeded|done)$/i.test(m.lastStatus)) deliveryStatus = 'ok'
+      }
+      return {
+        jobName: m?.name ?? null,
+        profile: profileName,
+        channel,
+        deliveryStatus,
+        deliveryError: deliveryStatus === 'error' ? m?.lastDeliveryError ?? null : null,
+      }
+    }
 
     if (existsSync(cronOutput)) {
       const dirs = await readdir(cronOutput)
@@ -213,6 +252,7 @@ export async function listRuns(ctx: Context) {
                 runTime: parseRunTimeFromFileName(file),
                 size: fileStat.size,
                 hasOutput: true,
+                ...metaFor(dir),
               })
             } catch { /* skip unreadable files */ }
           }
@@ -220,13 +260,14 @@ export async function listRuns(ctx: Context) {
       }
     }
 
-    const jobs = await readCronJobs()
     const targetJobs = jobId ? jobs.filter(job => getJobId(job) === jobId) : jobs
     for (const job of targetJobs) {
       const id = getJobId(job)
       if (!id) continue
       const synthetic = syntheticRunEntry(job)
-      if (synthetic && !hasRunForJobAtOrAfter(runs, id, synthetic.runTime)) runs.push(synthetic)
+      if (synthetic && !hasRunForJobAtOrAfter(runs, id, synthetic.runTime)) {
+        runs.push({ ...synthetic, ...metaFor(id) })
+      }
     }
 
     // Sort all runs by runTime descending

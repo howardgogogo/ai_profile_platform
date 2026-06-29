@@ -1140,6 +1140,13 @@ export interface RunEntry {
   hasOutput?: boolean
   status?: string | null
   error?: string | null
+  // 任务元数据（后端从 jobs.json 关联填充）
+  jobName?: string | null
+  profile?: string | null
+  channel?: string | null
+  // 推送状态：仅非本地渠道有值
+  deliveryStatus?: 'ok' | 'error' | null
+  deliveryError?: string | null
 }
 
 export interface RunDetail {

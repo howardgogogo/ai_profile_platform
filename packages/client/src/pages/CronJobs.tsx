@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, Fragment } from 'react'
 import { Plus, Trash2, Play, Pause, RefreshCw, Loader2, AlertCircle, Clock, X, Search, ChevronDown, ChevronUp, Pencil } from 'lucide-react'
 import type { CronJob, AIEmployee, RunEntry } from '../lib/api'
 import { listCronJobs, createCronJob, deleteCronJob, toggleCronJob, runCronJob, listEmployees, listGateways, listCronRuns, readCronRun, getCronJob, updateCronJob, getEmployeeChannels } from '../lib/api'
@@ -67,6 +67,22 @@ export default function CronJobs() {
   const filteredJobs = selectedRole
     ? jobs.filter(j => j.profile === selectedRole)
     : jobs
+
+  // 运行历史按 jobId 关联任务元数据（任务名 / AI员工 / 渠道）
+  const jobsById: Record<string, CronJob> = {}
+  jobs.forEach(j => { jobsById[j.id] = j })
+
+  // 执行状态文案 + 配色。run.status 仅最近一次运行有值；产出 .md 输出的运行视为成功。
+  function runStatusLabel(run: RunEntry): { text: string; cls: string } | null {
+    const status = run.status
+    if (status) {
+      if (/^(success|ok|succeeded|done)$/i.test(status)) return { text: '成功', cls: 'text-success bg-success-bg' }
+      if (/^(error|failed|failure)$/i.test(status)) return { text: '失败', cls: 'text-error bg-error-bg' }
+      return { text: status, cls: 'text-text-secondary bg-bg-tertiary' }
+    }
+    if (run.hasOutput) return { text: '成功', cls: 'text-success bg-success-bg' }
+    return null
+  }
 
   const handleRefresh = () => { setRefreshing(true); fetchJobs() }
 
@@ -152,12 +168,6 @@ export default function CronJobs() {
     } finally {
       setLoadingRuns(prev => ({ ...prev, [key]: false }))
     }
-  }
-
-  const formatSize = (bytes: number): string => {
-    if (bytes < 1024) return `${bytes}B`
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
-    return `${(bytes / 1024 / 1024).toFixed(1)}MB`
   }
 
   if (loading) {
@@ -249,7 +259,9 @@ export default function CronJobs() {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-text-tertiary mt-1">{job.schedule_display}</p>
+                    <p className="text-xs text-text-tertiary mt-1">
+                      {job.channel ? `${getChannelIcon(job.channel)} ${getChannelName(job.channel)}` : '本地'}
+                    </p>
                   </div>
                 </div>
                 {job.profile && (
@@ -345,38 +357,94 @@ export default function CronJobs() {
             ) : runHistory.length === 0 ? (
               <p className="text-sm text-text-tertiary text-center">暂无运行记录</p>
             ) : (
-              <div className="space-y-3">
-                {runHistory.map(run => {
-                  const key = `${run.jobId}/${run.fileName}`
-                  const isExpanded = !!expandedRuns[key]
-                  const isLoading = loadingRuns[key]
-                  return (
-                    <div key={key} className="rounded-xl border border-border-subtle overflow-hidden">
-                      <button
-                        onClick={() => handleExpandRun(run)}
-                        className="w-full flex items-center justify-between px-4 py-3 hover:bg-bg-tertiary transition-all text-left"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="text-sm font-medium text-text-primary truncate">{run.jobId}</div>
-                          <div className="text-xs text-text-tertiary mt-0.5">{run.runTime}</div>
-                        </div>
-                        <div className="flex items-center gap-2 ml-4">
-                          <span className="text-xs text-text-tertiary">{formatSize(run.size)}</span>
-                          {isLoading ? (
-                            <Loader2 size={14} className="animate-spin text-primary" />
-                          ) : (
-                            <ChevronDown size={14} className={`text-text-tertiary transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-bg-tertiary text-text-secondary">
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">任务名称</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">AI员工</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">渠道</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">执行时间</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">执行状态</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">推送状态</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">耗时</th>
+                      <th className="text-left font-medium px-3 py-2.5 whitespace-nowrap">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {runHistory.map(run => {
+                      const key = `${run.jobId}/${run.fileName}`
+                      const job = jobsById[run.jobId]
+                      // 优先用后端返回的任务元数据；关联不到再回退前端 jobs 状态
+                      const jobName = run.jobName || job?.name || run.jobId
+                      const profile = run.profile || job?.profile || ''
+                      const channel = run.channel ?? job?.channel ?? null
+                      const isExpanded = !!expandedRuns[key]
+                      const isLoading = loadingRuns[key]
+                      const status = runStatusLabel(run)
+                      return (
+                        <Fragment key={key}>
+                          <tr className="border-t border-border-subtle hover:bg-bg-tertiary/50 transition-colors">
+                            <td className="px-3 py-2.5 text-text-primary font-medium align-top">
+                              <div className="max-w-[180px] truncate" title={jobName}>{jobName}</div>
+                            </td>
+                            <td className="px-3 py-2.5 text-text-secondary align-top whitespace-nowrap">{profile || '-'}</td>
+                            <td className="px-3 py-2.5 text-text-secondary align-top whitespace-nowrap">
+                              {channel ? `${getChannelIcon(channel)} ${getChannelName(channel)}` : '本地'}
+                            </td>
+                            <td className="px-3 py-2.5 text-text-secondary align-top whitespace-nowrap">{run.runTime}</td>
+                            <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                              {status ? (
+                                <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${status.cls}`}>{status.text}</span>
+                              ) : (
+                                <span className="text-text-tertiary">-</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                              {channel ? (
+                                run.deliveryStatus === 'error' ? (
+                                  <span
+                                    className="inline-block rounded-md px-2 py-0.5 text-xs font-medium text-error bg-error-bg cursor-help"
+                                    title={run.deliveryError || '推送失败'}
+                                  >
+                                    推送失败
+                                  </span>
+                                ) : run.deliveryStatus === 'ok' ? (
+                                  <span className="inline-block rounded-md px-2 py-0.5 text-xs font-medium text-success bg-success-bg">已推送</span>
+                                ) : (
+                                  <span className="text-text-tertiary">-</span>
+                                )
+                              ) : (
+                                <span className="text-text-tertiary">-</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-text-tertiary align-top whitespace-nowrap">-</td>
+                            <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                              <button
+                                onClick={() => handleExpandRun(run)}
+                                className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-primary bg-primary/10 hover:bg-primary/20 transition-all"
+                              >
+                                {isLoading ? (
+                                  <Loader2 size={13} className="animate-spin" />
+                                ) : (
+                                  <ChevronDown size={13} className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                                )}
+                                {isExpanded ? '收起' : '展开'}
+                              </button>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-3 bg-bg-tertiary border-t border-border-subtle">
+                                <MarkdownContent content={expandedRuns[key]} />
+                              </td>
+                            </tr>
                           )}
-                        </div>
-                      </button>
-                      {isExpanded && (
-                        <div className="px-4 py-3 border-t border-border-subtle bg-bg-tertiary">
-                          <MarkdownContent content={expandedRuns[key]} />
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
