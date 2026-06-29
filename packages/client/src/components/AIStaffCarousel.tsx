@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronLeft, ChevronRight, Send, Loader2, Paperclip, X, FileText } from 'lucide-react'
 import type { AIEmployee } from '../types/aistaff'
 import { PRESET_EMPLOYEES } from '../types/aistaff'
+import { useToast } from './ToastProvider'
+import { MAX_INPUT_LENGTH, MAX_UPLOAD_SIZE, isBlockedUpload } from '../lib/input-limits'
 
 interface PendingFile {
   id: string
@@ -35,6 +37,17 @@ export default function AIStaffCarousel({
   const [slideDir, setSlideDir] = useState<'left' | 'right'>('right')
   const [isTransitioning, setIsTransitioning] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
+  const { showToast } = useToast()
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value
+    if (value.length > MAX_INPUT_LENGTH) {
+      showToast({ message: `单条消息不能超过 ${MAX_INPUT_LENGTH} 字符`, type: 'error' })
+      setMessage(value.slice(0, MAX_INPUT_LENGTH))
+      return
+    }
+    setMessage(value)
+  }
   const pendingFilesRef = useRef<PendingFile[]>([])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -131,7 +144,20 @@ export default function AIStaffCarousel({
   const isImageFile = (file: File) => file.type.startsWith('image/')
 
   const addFiles = (files: File[]) => {
-    const newPending: PendingFile[] = files.map(file => {
+    const accepted: File[] = []
+    for (const file of files) {
+      if (isBlockedUpload(file.name)) {
+        showToast({ message: `禁止上传脚本/可执行文件「${file.name}」`, type: 'error' })
+        continue
+      }
+      if (file.size > MAX_UPLOAD_SIZE) {
+        showToast({ message: `文件「${file.name}」超过 ${Math.floor(MAX_UPLOAD_SIZE / 1024 / 1024)}MB 限制`, type: 'error' })
+        continue
+      }
+      accepted.push(file)
+    }
+    if (accepted.length === 0) return
+    const newPending: PendingFile[] = accepted.map(file => {
       const isImg = isImageFile(file)
       const pf: PendingFile = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, name: file.name, isImage: isImg }
       if (isImg) pf.previewUrl = URL.createObjectURL(file)
@@ -324,13 +350,14 @@ export default function AIStaffCarousel({
                   <textarea
                     ref={textareaRef}
                     value={message}
-                    onChange={e => setMessage(e.target.value)}
+                    onChange={handleChange}
                     onKeyDown={handleKeyDown}
                     onPaste={handlePaste}
                     onFocus={() => setIsInputFocused(true)}
                     onBlur={() => setIsInputFocused(false)}
                     placeholder={pendingFiles.length > 0 ? '添加说明（可选）...' : `输入消息，与 ${currentEmployee.name} 对话...`}
                     rows={1}
+                    maxLength={MAX_INPUT_LENGTH}
                     className="flex-1 bg-transparent text-text-primary placeholder:text-text-tertiary
                       outline-none resize-none text-sm leading-relaxed font-medium"
                   />

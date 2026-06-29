@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { Send, Loader2, X, Paperclip } from 'lucide-react'
 import type { AIEmployee } from '../types/aistaff'
+import { useToast } from './ToastProvider'
+import { MAX_INPUT_LENGTH } from '../lib/input-limits'
 
 interface QuickChatInputProps {
   employee: AIEmployee
@@ -12,6 +14,17 @@ export default function QuickChatInput({ employee, onSubmit, onClose }: QuickCha
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const { showToast } = useToast()
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value
+    if (value.length > MAX_INPUT_LENGTH) {
+      showToast({ message: `单条消息不能超过 ${MAX_INPUT_LENGTH} 字符`, type: 'error' })
+      setMessage(value.slice(0, MAX_INPUT_LENGTH))
+      return
+    }
+    setMessage(value)
+  }
 
   const handleSubmit = async () => {
     if (!message.trim() || sending) return
@@ -62,10 +75,11 @@ export default function QuickChatInput({ employee, onSubmit, onClose }: QuickCha
             <textarea
               ref={textareaRef}
               value={message}
-              onChange={e => setMessage(e.target.value)}
+              onChange={handleChange}
               onKeyDown={handleKeyDown}
               placeholder={`给${employee.name}发消息，按 Enter 发送...`}
               rows={3}
+              maxLength={MAX_INPUT_LENGTH}
               className="w-full bg-bg-primary rounded-xl px-4 py-3 text-sm text-text-primary outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-text-tertiary resize-none"
             />
           </div>
@@ -74,6 +88,9 @@ export default function QuickChatInput({ employee, onSubmit, onClose }: QuickCha
           <div className="flex items-center justify-between mt-3">
             <span className="text-xs text-text-tertiary">
               按 Enter 发送，Shift + Enter 换行
+              <span className={`ml-2 ${message.length >= MAX_INPUT_LENGTH ? 'text-red-500 font-medium' : 'text-text-tertiary'}`}>
+                {message.length}/{MAX_INPUT_LENGTH}
+              </span>
             </span>
             <div className="flex items-center gap-2">
               <button

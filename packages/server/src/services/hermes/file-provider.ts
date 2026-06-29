@@ -14,8 +14,26 @@ const MAX_DOWNLOAD_SIZE = parseInt(process.env.MAX_DOWNLOAD_SIZE || '', 10) || 2
 // Backend command timeout (default 30s)
 const BACKEND_TIMEOUT = 30_000
 
-// Max edit/upload file size (default 10MB)
+// Max edit file size (default 10MB)
 export const MAX_EDIT_SIZE = parseInt(process.env.MAX_EDIT_SIZE || '', 10) || 10 * 1024 * 1024
+
+// Max single upload size for chat attachments (default 20MB)
+export const MAX_UPLOAD_SIZE = parseInt(process.env.MAX_UPLOAD_SIZE || '', 10) || 20 * 1024 * 1024
+
+// Blocked executable/script extensions for chat uploads (lowercase, no dot).
+// Browsers often return empty MIME for .sh/.bat etc., so we block by extension.
+const BLOCKED_UPLOAD_EXTS = new Set([
+  'exe', 'bat', 'cmd', 'sh', 'bash', 'zsh', 'ps1', 'psm1',
+  'msi', 'scr', 'com', 'cpl', 'vbs', 'vba', 'js', 'jse',
+  'wsf', 'wsh', 'jar', 'class', 'dll', 'so', 'dylib', 'app',
+])
+
+/** True if filename has a blocked executable/script extension. */
+export function isBlockedUploadName(filename: string): boolean {
+  const dot = filename.lastIndexOf('.')
+  if (dot <= 0 || dot === filename.length - 1) return false
+  return BLOCKED_UPLOAD_EXTS.has(filename.slice(dot + 1).toLowerCase())
+}
 
 // Sensitive files that should not be written/deleted/renamed
 const SENSITIVE_FILES = new Set(['.env', 'auth.json'])

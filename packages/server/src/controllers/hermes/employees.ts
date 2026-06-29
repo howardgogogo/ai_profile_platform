@@ -4,7 +4,7 @@ import { getGatewayManagerInstance } from '../../services/gateway-bootstrap'
 import { existsSync, createReadStream, rmSync } from 'fs'
 import { join, resolve, normalize } from 'path'
 import { logger } from '../../services/logger'
-import { createFileProvider, isSensitivePath, MAX_EDIT_SIZE } from '../../services/hermes/file-provider'
+import { createFileProvider, isSensitivePath, isBlockedUploadName, MAX_UPLOAD_SIZE } from '../../services/hermes/file-provider'
 
 /**
  * Resolve a relative path to an absolute path under a specific employee's
@@ -472,9 +472,15 @@ export async function uploadFile(ctx: any) {
       filename = filenameMatch[1]
     }
 
-    if (data.length > MAX_EDIT_SIZE) {
+    if (data.length > MAX_UPLOAD_SIZE) {
       ctx.status = 413
-      ctx.body = { error: `File ${filename} too large`, code: 'file_too_large' }
+      ctx.body = { error: `File ${filename} too large (max ${Math.floor(MAX_UPLOAD_SIZE / 1024 / 1024)}MB)`, code: 'file_too_large' }
+      return
+    }
+
+    if (isBlockedUploadName(filename)) {
+      ctx.status = 415
+      ctx.body = { error: `Uploading script/executable files is not allowed: ${filename}`, code: 'file_type_blocked' }
       return
     }
 
