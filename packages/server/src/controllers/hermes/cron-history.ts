@@ -2,19 +2,37 @@ import type { Context } from 'koa'
 import { readdir, stat, readFile } from 'fs/promises'
 import { join } from 'path'
 import { existsSync } from 'fs'
-import { getActiveProfileDir, getActiveProfileName } from '../../services/hermes/hermes-profile'
+import { getHermesBase, getProfileDir, getAllProfileNames } from '../../services/hermes/hermes-profile'
 
 const SYNTHETIC_RUN_FILE = '__scheduler_metadata__.md'
 
-function getCronOutputDir(): string {
-  // Use the active profile's directory, so cron history follows profile switches
-  const profileDir = getActiveProfileDir()
+function cronOutputDir(profileDir: string): string {
   return join(profileDir, 'cron', 'output')
 }
 
-function getCronJobsFile(): string {
-  const profileDir = getActiveProfileDir()
+function cronJobsFile(profileDir: string): string {
   return join(profileDir, 'cron', 'jobs.json')
+}
+
+/**
+ * 运行历史需覆盖所有角色：每个角色在自己的 `profiles/{name}/cron/` 下
+ * 独立存放 jobs.json 与 output。_legacy 根目录 `~/.hermes/cron/` 视作
+ * xiaoya 的历史布局。返回 [{name, dir}]，name 即该任务实际归属的角色
+ * （运行历史的「AI员工」列据此展示，而不是当前激活 profile）。
+ */
+function getProfileSources(): Array<{ name: string; dir: string }> {
+  const base = getHermesBase()
+  const sources: Array<{ name: string; dir: string }> = []
+  // 兼容旧的单 profile 布局：根目录 cron/ 归属 xiaoya
+  if (existsSync(join(base, 'cron'))) {
+    sources.push({ name: 'xiaoya', dir: base })
+  }
+  // 每个 profiles/{name}/ 独立角色
+  for (const name of getAllProfileNames()) {
+    const dir = getProfileDir(name)
+    if (existsSync(join(dir, 'cron'))) sources.push({ name, dir })
+  }
+  return sources
 }
 
 export interface RunEntry {
@@ -76,8 +94,8 @@ function normaliseJobsPayload(payload: unknown): CronJobMetadata[] {
   return []
 }
 
-async function readCronJobs(): Promise<CronJobMetadata[]> {
-  const jobsFile = getCronJobsFile()
+async function readCronJobsIn(profileDir: string): Promise<CronJobMetadata[]> {
+  const jobsFile = cronJobsFile(profileDir)
   if (!existsSync(jobsFile)) return []
 
   try {
@@ -189,85 +207,92 @@ function buildSyntheticContent(job: CronJobMetadata, runTime: string): string {
 /** List all run output files, optionally filtered by job ID */
 export async function listRuns(ctx: Context) {
   const jobId = ctx.query.jobId as string | undefined
-  const cronOutput = getCronOutputDir()
-  const profileName = getActiveProfileName()
 
   try {
     const runs: RunEntry[] = []
 
-    // jobId → job 元数据映射，用于填充运行历史表格的任务名/渠道/推送状态列。
-    const jobs = await readCronJobs()
-    const jobMetaById = new Map<string, { name: string | null; deliver: string | null; lastStatus: string | null; lastDeliveryError: string | null }>()
-    for (const job of jobs) {
-      const id = getJobId(job)
-      if (id) jobMetaById.set(id, {
-        name: stringOrNull(job.name),
-        deliver: stringOrNull(job.deliver),
-        lastStatus: stringOrNull(job.last_status),
-        lastDeliveryError: stringOrNull(job.last_delivery_error),
-      })
-    }
-    const metaFor = (id: string) => {
-      const m = jobMetaById.get(id)
-      const channel = m && m.deliver && m.deliver !== 'local' ? m.deliver : null
-      // 推送状态仅对非本地渠道有意义。last_delivery_error 有值即推送失败；
-      // 无值且 last_status=ok 视为已推送；其余（无渠道 / 状态未知）为 null。
-      let deliveryStatus: 'ok' | 'error' | null = null
-      if (channel) {
-        if (m?.lastDeliveryError) deliveryStatus = 'error'
-        else if (m?.lastStatus && /^(ok|success|succeeded|done)$/i.test(m.lastStatus)) deliveryStatus = 'ok'
+    // 遍历所有角色的 cron 目录：运行历史的「AI员工」列取该任务实际归属的
+    // 角色（目录对应的 profile），而不是当前激活 profile。
+    for (const { name: profileName, dir: profileDir } of getProfileSources()) {
+      const jobs = await readCronJobsIn(profileDir)
+      const jobMetaById = new Map<string, { name: string | null; deliver: string | null; lastStatus: string | null; lastDeliveryError: string | null }>()
+      for (const job of jobs) {
+        const id = getJobId(job)
+        if (id) jobMetaById.set(id, {
+          name: stringOrNull(job.name),
+          deliver: stringOrNull(job.deliver),
+          lastStatus: stringOrNull(job.last_status),
+          lastDeliveryError: stringOrNull(job.last_delivery_error),
+        })
       }
-      return {
-        jobName: m?.name ?? null,
-        profile: profileName,
-        channel,
-        deliveryStatus,
-        deliveryError: deliveryStatus === 'error' ? m?.lastDeliveryError ?? null : null,
+      const metaFor = (id: string) => {
+        const m = jobMetaById.get(id)
+        const channel = m && m.deliver && m.deliver !== 'local' ? m.deliver : null
+        // 推送状态仅对非本地渠道有意义。last_delivery_error 有值即推送失败；
+        // 无值且 last_status=ok 视为已推送；其余（无渠道 / 状态未知）为 null。
+        let deliveryStatus: 'ok' | 'error' | null = null
+        if (channel) {
+          if (m?.lastDeliveryError) deliveryStatus = 'error'
+          else if (m?.lastStatus && /^(ok|success|succeeded|done)$/i.test(m.lastStatus)) deliveryStatus = 'ok'
+        }
+        return {
+          jobName: m?.name ?? null,
+          profile: profileName,
+          channel,
+          deliveryStatus,
+          deliveryError: deliveryStatus === 'error' ? m?.lastDeliveryError ?? null : null,
+        }
       }
-    }
 
-    if (existsSync(cronOutput)) {
-      const dirs = await readdir(cronOutput)
-      const targetDirs = jobId ? dirs.filter(d => d === jobId) : dirs
+      // 本角色的运行记录单独收集，供 synthetic 去重判断使用（避免跨角色
+      // 同 jobId 误抑制）。
+      const sourceRuns: RunEntry[] = []
+      const cronOutput = cronOutputDir(profileDir)
+      if (existsSync(cronOutput)) {
+        const dirs = await readdir(cronOutput)
+        const targetDirs = jobId ? dirs.filter(d => d === jobId) : dirs
 
-      for (const dir of targetDirs) {
-        const dirPath = join(cronOutput, dir)
-        try {
-          const dirStat = await stat(dirPath)
-          if (!dirStat.isDirectory()) continue
+        for (const dir of targetDirs) {
+          const dirPath = join(cronOutput, dir)
+          try {
+            const dirStat = await stat(dirPath)
+            if (!dirStat.isDirectory()) continue
 
-          const files = await readdir(dirPath)
-          // Sort by filename descending (newest first, since filenames are timestamps)
-          const sorted = files.sort().reverse()
+            const files = await readdir(dirPath)
+            // Sort by filename descending (newest first, since filenames are timestamps)
+            const sorted = files.sort().reverse()
 
-          for (const file of sorted) {
-            if (!file.endsWith('.md')) continue
-            const filePath = join(dirPath, file)
-            try {
-              const fileStat = await stat(filePath)
+            for (const file of sorted) {
+              if (!file.endsWith('.md')) continue
+              const filePath = join(dirPath, file)
+              try {
+                const fileStat = await stat(filePath)
 
-              runs.push({
-                jobId: dir,
-                fileName: file,
-                runTime: parseRunTimeFromFileName(file),
-                size: fileStat.size,
-                hasOutput: true,
-                ...metaFor(dir),
-              })
-            } catch { /* skip unreadable files */ }
-          }
-        } catch { /* skip unreadable dirs */ }
+                sourceRuns.push({
+                  jobId: dir,
+                  fileName: file,
+                  runTime: parseRunTimeFromFileName(file),
+                  size: fileStat.size,
+                  hasOutput: true,
+                  ...metaFor(dir),
+                })
+              } catch { /* skip unreadable files */ }
+            }
+          } catch { /* skip unreadable dirs */ }
+        }
       }
-    }
 
-    const targetJobs = jobId ? jobs.filter(job => getJobId(job) === jobId) : jobs
-    for (const job of targetJobs) {
-      const id = getJobId(job)
-      if (!id) continue
-      const synthetic = syntheticRunEntry(job)
-      if (synthetic && !hasRunForJobAtOrAfter(runs, id, synthetic.runTime)) {
-        runs.push({ ...synthetic, ...metaFor(id) })
+      const targetJobs = jobId ? jobs.filter(job => getJobId(job) === jobId) : jobs
+      for (const job of targetJobs) {
+        const id = getJobId(job)
+        if (!id) continue
+        const synthetic = syntheticRunEntry(job)
+        if (synthetic && !hasRunForJobAtOrAfter(sourceRuns, id, synthetic.runTime)) {
+          sourceRuns.push({ ...synthetic, ...metaFor(id) })
+        }
       }
+
+      runs.push(...sourceRuns)
     }
 
     // Sort all runs by runTime descending
@@ -298,40 +323,42 @@ export async function readRun(ctx: Context) {
   }
 
   if (fileName === SYNTHETIC_RUN_FILE) {
-    const jobs = await readCronJobs()
-    const job = jobs.find(candidate => getJobId(candidate) === jobId)
-    const synthetic = job ? syntheticRunEntry(job) : null
-    if (!job || !synthetic) {
-      ctx.status = 404
-      ctx.body = { error: 'Run output not found' }
-      return
+    // 跨角色查找该 job 的元数据（synthetic 记录可能来自任一 profile）
+    for (const { dir: profileDir } of getProfileSources()) {
+      const jobs = await readCronJobsIn(profileDir)
+      const job = jobs.find(candidate => getJobId(candidate) === jobId)
+      const synthetic = job ? syntheticRunEntry(job) : null
+      if (job && synthetic) {
+        ctx.body = {
+          jobId,
+          fileName,
+          runTime: synthetic.runTime,
+          content: buildSyntheticContent(job, synthetic.runTime),
+        } satisfies RunDetail
+        return
+      }
     }
-
-    ctx.body = {
-      jobId,
-      fileName,
-      runTime: synthetic.runTime,
-      content: buildSyntheticContent(job, synthetic.runTime),
-    } satisfies RunDetail
-    return
-  }
-
-  const cronOutput = getCronOutputDir()
-  const filePath = join(cronOutput, jobId, fileName)
-
-  if (!existsSync(filePath)) {
     ctx.status = 404
     ctx.body = { error: 'Run output not found' }
     return
   }
 
-  try {
-    const content = await readFile(filePath, 'utf-8')
-    const runTime = parseRunTimeFromFileName(fileName)
-
-    ctx.body = { jobId, fileName, runTime, content } satisfies RunDetail
-  } catch (err: any) {
-    ctx.status = 500
-    ctx.body = { error: err.message }
+  // 跨角色查找输出文件（运行记录可能落在任一 profile 的 cron/output 下）
+  for (const { dir: profileDir } of getProfileSources()) {
+    const filePath = join(cronOutputDir(profileDir), jobId, fileName)
+    if (!existsSync(filePath)) continue
+    try {
+      const content = await readFile(filePath, 'utf-8')
+      const runTime = parseRunTimeFromFileName(fileName)
+      ctx.body = { jobId, fileName, runTime, content } satisfies RunDetail
+      return
+    } catch (err: any) {
+      ctx.status = 500
+      ctx.body = { error: err.message }
+      return
+    }
   }
+
+  ctx.status = 404
+  ctx.body = { error: 'Run output not found' }
 }
