@@ -68,6 +68,8 @@ interface CronJobMetadata {
   last_run_at?: string | null
   last_status?: string | null
   last_error?: string | null
+  last_delivery_error?: string | null
+  deliver?: string | null
   run_count?: number | string | null
   no_agent?: boolean
   script?: string | null
