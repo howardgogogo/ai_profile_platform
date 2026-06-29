@@ -133,6 +133,27 @@ export async function hasUsers(): Promise<boolean> {
 }
 
 /**
+ * 仅同步本地注册用户的登录邮箱（用户中心改邮箱时调用）。
+ * 做格式 + 唯一性校验（排除自身）。非本地用户（debug/LDAP）无 credentials 记录，
+ * 其资料（含邮箱展示值）统一存 SQLite user_profiles 表，不走这里。
+ */
+export async function updateUserEmail(userId: string, newEmail: string): Promise<void> {
+  const store = await loadStore()
+  const user = store.users[userId]
+  if (!user) throw new Error('User not found')
+  const email = newEmail.trim()
+  if (email.toLowerCase() === user.email.toLowerCase()) return
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Invalid email format')
+  for (const other of Object.values(store.users)) {
+    if (other.id !== userId && other.email.toLowerCase() === email.toLowerCase()) {
+      throw new Error('Email already registered')
+    }
+  }
+  user.email = email
+  await saveStore(store)
+}
+
+/**
  * Delete user.
  */
 export async function deleteUser(userId: string): Promise<void> {

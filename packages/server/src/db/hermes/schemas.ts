@@ -189,6 +189,24 @@ export const GC_SESSION_PROFILES_SCHEMA: Record<string, string> = {
 }
 
 // ============================================================================
+// User Profiles (user-profile-store.ts)
+// ============================================================================
+
+export const USER_PROFILES_TABLE = 'user_profiles'
+
+export const USER_PROFILES_SCHEMA: Record<string, string> = {
+  user_id: 'TEXT PRIMARY KEY',
+  name: "TEXT NOT NULL DEFAULT ''",
+  email: "TEXT NOT NULL DEFAULT ''",
+  dingtalk: "TEXT NOT NULL DEFAULT ''",
+  organization: "TEXT NOT NULL DEFAULT ''",
+  department: "TEXT NOT NULL DEFAULT ''",
+  position: "TEXT NOT NULL DEFAULT ''",
+  phone: "TEXT NOT NULL DEFAULT ''",
+  updated_at: 'INTEGER NOT NULL DEFAULT 0',
+}
+
+// ============================================================================
 // Schema Sync Utilities
 // ============================================================================
 
@@ -490,6 +508,9 @@ export function initAllHermesTables(retryCount = 0): void {
         idx_model_context_provider_model: MODEL_CONTEXT_INDEX,
       }
     })
+
+    // User profiles (用户中心资料，按 user_id 存；所有用户类型通用)
+    syncTable(USER_PROFILES_TABLE, USER_PROFILES_SCHEMA)
 
     // Group chat - basic tables
     syncTable(GC_ROOMS_TABLE, GC_ROOMS_SCHEMA)

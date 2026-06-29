@@ -19,6 +19,13 @@ export interface AuthUser {
   email: string
   role: string
   created_at: number
+  // 个人资料字段（用户中心可编辑，本地注册用户才有；LDAP/调试用户为空）
+  name?: string
+  dingtalk?: string
+  organization?: string
+  department?: string
+  position?: string
+  phone?: string
 }
 
 export interface AgentInfo {
@@ -342,6 +349,25 @@ export async function changePassword(oldPassword: string, newPassword: string): 
     method: 'PUT',
     body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
   })
+}
+
+export interface UserProfilePatch {
+  name: string
+  email: string
+  dingtalk: string
+  organization?: string
+  department?: string
+  position?: string
+  phone?: string
+}
+
+/** 更新当前用户个人资料，返回更新后的用户对象。 */
+export async function updateProfile(patch: UserProfilePatch): Promise<AuthUser> {
+  const response = await fetchJSON<{ user: AuthUser }>('/api/auth/profile', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  })
+  return response.user
 }
 
 // ---------------------------------------------------------------------------
