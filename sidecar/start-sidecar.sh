@@ -76,10 +76,10 @@ $RUNTIME run -d \
 
 echo
 echo "Container started. Health check:"
-sleep 1
-$RUNTIME exec "$SIDECAR_NAME" wget -qO- http://127.0.0.1:9100/health 2>/dev/null \
-  || $RUNTIME exec "$SIDECAR_NAME" /opt/hermes/.venv/bin/python3 -c "import urllib.request,sys; print(urllib.request.urlopen('http://127.0.0.1:9100/health').read().decode())" 2>/dev/null \
-  || echo "(health check skipped — see logs: $RUNTIME logs $SIDECAR_NAME)"
+sleep 2
+# agent 镜像里没有 wget/curl，用 venv 的 python3 做健康检查
+$RUNTIME exec "$SIDECAR_NAME" /opt/hermes/.venv/bin/python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9100/health').read().decode())" 2>/dev/null \
+  || echo "(health check failed — see logs: $RUNTIME logs $SIDECAR_NAME)"
 
 echo
 echo "From the web-ui container, reach it at:  http://$SIDECAR_NAME:9100"
