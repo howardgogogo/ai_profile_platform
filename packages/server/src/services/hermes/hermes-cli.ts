@@ -23,6 +23,113 @@ function resolveHermesBin(): string {
 
 const HERMES_BIN = resolveHermesBin()
 
+// ─── Sidecar (remote hermes CLI) support ─────────────────────
+// When HERMES_CLI_ENDPOINT is set (e.g. http://hermes-cli-sidecar:9100),
+// CLI calls are forwarded to a sidecar container that ships the hermes
+// binary (the ai-employee-agent image). This lets the web-ui image stay
+// slim (no hermes/Python baked in). When unset, calls run locally via
+// execFile — preserving the existing rebuild-container.sh workflow where
+// the host's hermes binary is bind-mounted into the container.
+const CLI_ENDPOINT = process.env.HERMES_CLI_ENDPOINT?.trim() || ''
+const CLI_TOKEN = process.env.HERMES_CLI_TOKEN?.trim() || ''
+
+function getSidecarActive(): boolean {
+  return CLI_ENDPOINT.length > 0
+}
+
+interface CallHermesOptions {
+  timeout?: number
+  maxBuffer?: number
+  /** Extra env (e.g. HERMES_HOME) to pass to the hermes process. */
+  env?: Record<string, string>
+}
+
+interface HermesRunResult {
+  stdout: string
+  stderr: string
+  exitCode: number
+}
+
+/** Error shape that mimics execFile's non-zero-exit rejection (err.code = exitCode). */
+class HermesCliError extends Error {
+  code: number | string
+  stderr: string
+  stdout: string
+  constructor(message: string, exitCode: number, stdout = '', stderr = '') {
+    super(message)
+    this.code = exitCode
+    this.stdout = stdout
+    this.stderr = stderr
+  }
+}
+
+async function callHermesLocal(args: string[], opts: CallHermesOptions): Promise<HermesRunResult> {
+  const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {
+    maxBuffer: opts.maxBuffer,
+    timeout: opts.timeout,
+    env: opts.env ? { ...process.env, ...opts.env } : undefined,
+    ...execOpts,
+  })
+  // execFileAsync rejects on non-zero exit; reaching here means exit 0.
+  return { stdout, stderr, exitCode: 0 }
+}
+
+async function callHermesRemote(args: string[], opts: CallHermesOptions): Promise<HermesRunResult> {
+  const body = JSON.stringify({
+    args,
+    env: opts.env,
+    timeout: opts.timeout,
+    maxBuffer: opts.maxBuffer,
+  })
+
+  let res: Response
+  try {
+    res = await fetch(`${CLI_ENDPOINT.replace(/\/$/, '')}/cli`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(CLI_TOKEN ? { Authorization: `Bearer ${CLI_TOKEN}` } : {}),
+      },
+      body,
+    })
+  } catch (err: any) {
+    throw new Error(`Hermes sidecar unreachable at ${CLI_ENDPOINT}: ${err.message}`)
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(`Hermes sidecar auth failed (${res.status})`)
+  }
+  if (res.status === 504) {
+    throw new Error(`Hermes CLI timed out after ${opts.timeout ?? '?'}s`)
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Hermes sidecar error ${res.status}: ${text.slice(0, 200)}`)
+  }
+
+  const data = (await res.json()) as HermesRunResult
+  // Mirror execFile semantics: non-zero exit rejects with code=exitCode so
+  // existing `if (err.code === 1)` branches keep working.
+  if (data.exitCode !== 0) {
+    throw new HermesCliError(
+      `hermes ${args.join(' ')} exited with code ${data.exitCode}: ${data.stderr?.trim() || ''}`,
+      data.exitCode,
+      data.stdout,
+      data.stderr,
+    )
+  }
+  return data
+}
+
+/**
+ * Run a hermes CLI subcommand. Routes to the sidecar when HERMES_CLI_ENDPOINT
+ * is set, otherwise runs locally. Returns { stdout, stderr, exitCode };
+ * rejects (with err.code = exitCode) on non-zero exit, matching execFile.
+ */
+async function callHermes(args: string[], opts: CallHermesOptions = {}): Promise<HermesRunResult> {
+  return getSidecarActive() ? callHermesRemote(args, opts) : callHermesLocal(args, opts)
+}
+
 export interface HermesSession {
   id: string
   source: string
@@ -93,10 +200,9 @@ export async function exportSessionsRaw(source?: string): Promise<HermesSessionF
   if (source) args.push('--source', source)
 
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, args, {
+    const { stdout } = await callHermes(args, {
       maxBuffer: 50 * 1024 * 1024, // 50MB
       timeout: 30000,
-      ...execOpts,
     })
     return parseSessionExport(stdout)
   } catch (err: any) {
@@ -160,10 +266,9 @@ export async function getSession(id: string): Promise<HermesSession | null> {
   const args = ['sessions', 'export', '-', '--session-id', id]
 
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, args, {
+    const { stdout } = await callHermes(args, {
       maxBuffer: 50 * 1024 * 1024,
       timeout: 30000,
-      ...execOpts,
     })
 
     const raws = parseSessionExport(stdout)
@@ -204,9 +309,8 @@ export async function getSession(id: string): Promise<HermesSession | null> {
  */
 export async function deleteSession(id: string): Promise<boolean> {
   try {
-    await execFileAsync(HERMES_BIN, ['sessions', 'delete', id, '--yes'], {
+    await callHermes(['sessions', 'delete', id, '--yes'], {
       timeout: 10000,
-      ...execOpts,
     })
     return true
   } catch (err: any) {
@@ -217,9 +321,8 @@ export async function deleteSession(id: string): Promise<boolean> {
 
 export async function deleteCronJob(id: string): Promise<boolean> {
   try {
-    await execFileAsync(HERMES_BIN, ['cron', 'remove', id], {
+    await callHermes(['cron', 'remove', id], {
       timeout: 10000,
-      ...execOpts,
     })
     return true
   } catch (err: any) {
@@ -233,9 +336,8 @@ export async function deleteCronJob(id: string): Promise<boolean> {
  */
 export async function renameSession(id: string, title: string): Promise<boolean> {
   try {
-    await execFileAsync(HERMES_BIN, ['sessions', 'rename', id, title], {
+    await callHermes(['sessions', 'rename', id, title], {
       timeout: 10000,
-      ...execOpts,
     })
     return true
   } catch (err: any) {
@@ -255,7 +357,7 @@ export interface LogFileInfo {
  */
 export async function getVersion(): Promise<string> {
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, ['--version'], { timeout: 5000, ...execOpts })
+    const { stdout } = await callHermes(['--version'], { timeout: 5000 })
     return stdout.trim()
   } catch {
     return ''
@@ -266,14 +368,13 @@ export async function getVersion(): Promise<string> {
  * Start Hermes gateway (uses launchd/systemd)
  */
 export async function startGateway(): Promise<string> {
-  if (isDocker) {
+  if (isDocker && !getSidecarActive()) {
     const pid = await startGatewayBackground()
     return pid ? `Gateway started (PID: ${pid})` : 'Gateway start triggered'
   }
 
-  const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['gateway', 'start'], {
+  const { stdout, stderr } = await callHermes(['gateway', 'start'], {
     timeout: 30000,
-    ...execOpts,
   })
   return stdout || stderr
 }
@@ -303,15 +404,14 @@ export async function restartGateway(): Promise<string> {
   }
   gatewayRestartLock = true
   try {
-    if (isDocker) {
+    if (isDocker && !getSidecarActive()) {
       try { await stopGateway() } catch { }
       const pid = await startGatewayBackground()
       return pid ? `Gateway restarted (PID: ${pid})` : 'Gateway restart triggered'
     }
 
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['gateway', 'restart'], {
+    const { stdout, stderr } = await callHermes(['gateway', 'restart'], {
       timeout: 30000,
-      ...execOpts,
     })
     return stdout || stderr
   } catch (err: any) {
@@ -327,9 +427,8 @@ export async function restartGateway(): Promise<string> {
  * Stop Hermes gateway
  */
 export async function stopGateway(): Promise<string> {
-  const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['gateway', 'stop'], {
+  const { stdout, stderr } = await callHermes(['gateway', 'stop'], {
     timeout: 30000,
-    ...execOpts,
   })
   return stdout || stderr
 }
@@ -339,9 +438,8 @@ export async function stopGateway(): Promise<string> {
  */
 export async function listLogFiles(): Promise<LogFileInfo[]> {
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, ['logs', 'list'], {
+    const { stdout } = await callHermes(['logs', 'list'], {
       timeout: 10000,
-      ...execOpts,
     })
     const files: LogFileInfo[] = []
     const lines = stdout.trim().split('\n').filter(l => l.includes('.log'))
@@ -383,10 +481,9 @@ export async function readLogs(
   if (since) args.push('--since', since)
 
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, args, {
+    const { stdout } = await callHermes(args, {
       maxBuffer: 10 * 1024 * 1024,
       timeout: 15000,
-      ...execOpts,
     })
     return stdout
   } catch (err: any) {
@@ -421,9 +518,8 @@ export interface HermesProfileDetail {
  */
 export async function listProfiles(): Promise<HermesProfile[]> {
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, ['profile', 'list'], {
+    const { stdout } = await callHermes(['profile', 'list'], {
       timeout: 10000,
-      ...execOpts,
     })
 
     const lines = stdout.trim().split('\n').filter(Boolean)
@@ -456,9 +552,8 @@ export async function listProfiles(): Promise<HermesProfile[]> {
  */
 export async function getProfile(name: string): Promise<HermesProfileDetail> {
   try {
-    const { stdout } = await execFileAsync(HERMES_BIN, ['profile', 'show', name], {
+    const { stdout } = await callHermes(['profile', 'show', name], {
       timeout: 10000,
-      ...execOpts,
     })
 
     const result: Record<string, string> = {}
@@ -500,9 +595,8 @@ export async function createProfile(name: string, _clone?: boolean): Promise<str
   const args = ['profile', 'create', name, '--template-from', 'employee_template']
 
   try {
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {
+    const { stdout, stderr } = await callHermes(args, {
       timeout: 15000,
-      ...execOpts,
     })
 
     // Manually copy .env from employee_template (--clone-from may not copy it reliably)
@@ -525,9 +619,8 @@ export async function createProfile(name: string, _clone?: boolean): Promise<str
  */
 export async function deleteProfile(name: string): Promise<boolean> {
   try {
-    await execFileAsync(HERMES_BIN, ['profile', 'delete', name, '--yes'], {
+    await callHermes(['profile', 'delete', name, '--yes'], {
       timeout: 30000,
-      ...execOpts,
     })
     return true
   } catch (err: any) {
@@ -541,9 +634,8 @@ export async function deleteProfile(name: string): Promise<boolean> {
  */
 export async function renameProfile(oldName: string, newName: string): Promise<boolean> {
   try {
-    await execFileAsync(HERMES_BIN, ['profile', 'rename', oldName, newName], {
+    await callHermes(['profile', 'rename', oldName, newName], {
       timeout: 10000,
-      ...execOpts,
     })
     return true
   } catch (err: any) {
@@ -557,9 +649,8 @@ export async function renameProfile(oldName: string, newName: string): Promise<b
  */
 export async function useProfile(name: string): Promise<string> {
   try {
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['profile', 'use', name], {
+    const { stdout, stderr } = await callHermes(['profile', 'use', name], {
       timeout: 10000,
-      ...execOpts,
     })
     return stdout || stderr
   } catch (err: any) {
@@ -576,9 +667,8 @@ export async function exportProfile(name: string, outputPath?: string): Promise<
   if (outputPath) args.push('--output', outputPath)
 
   try {
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {
+    const { stdout, stderr } = await callHermes(args, {
       timeout: 60000,
-      ...execOpts,
     })
     return stdout || stderr
   } catch (err: any) {
@@ -592,9 +682,8 @@ export async function exportProfile(name: string, outputPath?: string): Promise<
  */
 export async function setupReset(): Promise<string> {
   try {
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['setup', '--non-interactive', '--reset'], {
+    const { stdout, stderr } = await callHermes(['setup', '--non-interactive', '--reset'], {
       timeout: 30000,
-      ...execOpts,
     })
     return stdout || stderr
   } catch (err: any) {
@@ -611,9 +700,8 @@ export async function importProfile(archivePath: string, name?: string): Promise
   if (name) args.push('--name', name)
 
   try {
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, args, {
+    const { stdout, stderr } = await callHermes(args, {
       timeout: 60000,
-      ...execOpts,
     })
     return stdout || stderr
   } catch (err: any) {
@@ -628,9 +716,8 @@ export async function importProfile(archivePath: string, name?: string): Promise
 export async function pinSkill(name: string, pinned: boolean): Promise<string> {
   const subcmd = pinned ? 'pin' : 'unpin'
   try {
-    const { stdout, stderr } = await execFileAsync(HERMES_BIN, ['curator', subcmd, name], {
+    const { stdout, stderr } = await callHermes(['curator', subcmd, name], {
       timeout: 15000,
-      ...execOpts,
     })
     return stdout || stderr
   } catch (err: any) {
