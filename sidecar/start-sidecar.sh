@@ -13,16 +13,36 @@
 #   CLI_TOKEN=xxx ./start-sidecar.sh   # 开启鉴权
 #
 # 可配置环境变量：
-#   AGENT_IMAGE      agent 镜像名（默认 ai-employee-agent:latest，podman 下可能带 localhost/ 前缀）
+#   AGENT_IMAGE      agent 镜像名（不设则按运行时自动选：podman→localhost/ai-employee-agent:latest，docker→ai-employee-agent:latest）
 #   HERMES_DATA_DIR  宿主机 .hermes 数据目录（默认 /root/.hermes）
 #   SIDECAR_NAME     容器名（默认 hermes-cli-sidecar）
-#   SIDECAR_PORT     监听端口（默认 9100，仅 host 模式下需要映射）
 #   NETWORK          加入的容器网络（默认与 agent 同网络 hermes-monica-test_default）
 #   CLI_TOKEN        鉴权 token（可选）
 #
+# 运行时自动识别：优先 podman，没有则用 docker。
+#
 set -e
 
-AGENT_IMAGE="${AGENT_IMAGE:-localhost/ai-employee-agent:latest}"
+# 自动识别容器运行时：优先用 podman，没有则用 docker
+if command -v podman >/dev/null 2>&1; then
+  RUNTIME=podman
+elif command -v docker >/dev/null 2>&1; then
+  RUNTIME=docker
+else
+  echo "ERROR: 既未找到 podman 也未找到 docker，请先安装其一。" >&2
+  exit 1
+fi
+
+# podman 下镜像名通常带 localhost/ 前缀，docker 下通常不带。
+# 用户可通过 AGENT_IMAGE 显式覆盖；否则按运行时给默认值。
+if [ -z "${AGENT_IMAGE:-}" ]; then
+  if [ "$RUNTIME" = "podman" ]; then
+    AGENT_IMAGE="localhost/ai-employee-agent:latest"
+  else
+    AGENT_IMAGE="ai-employee-agent:latest"
+  fi
+fi
+
 HERMES_DATA_DIR="${HERMES_DATA_DIR:-/root/.hermes}"
 SIDECAR_NAME="${SIDECAR_NAME:-hermes-cli-sidecar}"
 NETWORK="${NETWORK:-hermes-monica-test_default}"
@@ -33,12 +53,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERMES_HOME_INNER="/root/.hermes"
 SCRIPT_INNER="/app/cli_server.py"
 
+echo "Using runtime: $RUNTIME"
 echo "Starting $SIDECAR_NAME (image=$AGENT_IMAGE, network=$NETWORK, data=$HERMES_DATA_DIR)"
 
 # 若已存在则先删掉，保证可重复执行
-podman rm -f "$SIDECAR_NAME" >/dev/null 2>&1 || true
+$RUNTIME rm -f "$SIDECAR_NAME" >/dev/null 2>&1 || true
 
-podman run -d \
+$RUNTIME run -d \
   --name "$SIDECAR_NAME" \
   --network "$NETWORK" \
   --restart unless-stopped \
@@ -56,9 +77,9 @@ podman run -d \
 echo
 echo "Container started. Health check:"
 sleep 1
-podman exec "$SIDECAR_NAME" wget -qO- http://127.0.0.1:9100/health 2>/dev/null \
-  || podman exec "$SIDECAR_NAME" /opt/hermes/.venv/bin/python3 -c "import urllib.request,sys; print(urllib.request.urlopen('http://127.0.0.1:9100/health').read().decode())" 2>/dev/null \
-  || echo "(health check skipped — see logs: podman logs $SIDECAR_NAME)"
+$RUNTIME exec "$SIDECAR_NAME" wget -qO- http://127.0.0.1:9100/health 2>/dev/null \
+  || $RUNTIME exec "$SIDECAR_NAME" /opt/hermes/.venv/bin/python3 -c "import urllib.request,sys; print(urllib.request.urlopen('http://127.0.0.1:9100/health').read().decode())" 2>/dev/null \
+  || echo "(health check skipped — see logs: $RUNTIME logs $SIDECAR_NAME)"
 
 echo
 echo "From the web-ui container, reach it at:  http://$SIDECAR_NAME:9100"
