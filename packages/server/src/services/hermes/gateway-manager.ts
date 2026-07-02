@@ -40,6 +40,7 @@ import { createServer } from 'net'
 import yaml from 'js-yaml'
 import type { Server } from 'socket.io'
 import { logger } from '../logger'
+import { getAllProfileNames } from './hermes-profile'
 
 const execFileAsync = promisify(execFile)
 
@@ -398,11 +399,22 @@ export class GatewayManager {
       }
     }
 
-    // 收集已占用端口：正在运行的网关 + 本次启动已分配的端口
+    // 收集已占用端口：
+    //   1. 本次启动已分配的端口（内存）
+    //   2. 正在运行的网关端口（内存）
+    //   3. 所有 profile config.yaml 里记录的端口（磁盘）— 防止未启动的 profile 也占用相同端口
     const usedPorts = new Set<number>(this.allocatedPorts)
     for (const gw of Array.from(this.gateways.values())) {
       if (gw.host === host && this.isProcessAlive(gw.pid)) {
         usedPorts.add(gw.port)
+      }
+    }
+    // 纳入所有 profile 的 config.yaml 端口，即使该 profile 当前未运行
+    for (const profileName of getAllProfileNames()) {
+      if (profileName === name) continue  // 跳过自己
+      const { port: p } = this.readProfilePort(profileName)
+      if (p > 0 && p <= GATEWAY_PORT_END) {
+        usedPorts.add(p)
       }
     }
 
